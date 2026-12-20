@@ -1,0 +1,80 @@
+# Mote
+
+**Your PC, Anywhere.**
+
+## Project Overview
+
+Mote aims to let you use your own Windows PC from a Mac with low interaction latency.
+This repository contains design notes and development tooling. There is no runnable client or host yet.
+
+## Features
+
+All features are planned.
+
+- View the Windows desktop in a native Mac window.
+- Stream H.264 video using NVIDIA NVENC and WebRTC.
+- Send keyboard and pointer input only with host authorization.
+
+## Architecture
+
+The Windows host would capture frames and encode them with NVENC. The macOS client
+would decode and display the video. A separate WebRTC data channel would carry authorized
+input back to the host. See the [session design](docs/architecture/README.md).
+
+## Tech Stack
+
+| Component | Planned technology |
+| --- | --- |
+| macOS client | Swift and SwiftUI |
+| Windows host | Rust |
+| Video | H.264 via NVIDIA NVENC |
+| Transport | WebRTC |
+
+## Project Structure
+
+| Path | Responsibility |
+| --- | --- |
+| [apps/macos](apps/macos/README.md) | Client UI, playback and local input |
+| [apps/windows-host](apps/windows-host/README.md) | Capture, encoding and host permissions |
+| [crates/mote-core](crates/mote-core/README.md) | Platform-independent Rust session rules |
+| [crates/mote-protocol](crates/mote-protocol/README.md) | Rust wire types and validation |
+| [protocols](protocols/README.md) | Language-neutral contracts and fixtures |
+| [docs/architecture](docs/architecture/README.md) | Components and data flow |
+| [docs/decisions](docs/decisions/README.md) | Architecture decision records |
+| [docs/development](docs/development/README.md) | Local setup |
+| [docs/security](docs/security/README.md) | Threats and transport safeguards |
+| [docs/testing](docs/testing/README.md) | Checks and measurement plans |
+| [scripts](scripts/check.py) | Repository checks |
+| [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE) | Feature and bug intake |
+| [.github/workflows](.github/workflows/ci.yml) | Platform CI |
+
+## Development Setup
+
+Clone the repository and follow the [local validation guide](docs/development/README.md).
+Open an issue before starting any work.
+
+## Requirements
+
+Repository checks use Git, Python 3.10+ and PyYAML. The primary development machine
+is a MacBook Pro M5. Future client work will require Xcode. Host hardware testing will
+require Windows, Rust and an NVIDIA GPU with H.264 NVENC support. Minimum OS versions are undecided.
+
+## Roadmap
+
+1. Define pairing, permissions and a versioned session contract.
+2. Establish buildable platform targets and automated tests.
+3. Prototype view-only video and measure capture-to-display latency.
+4. Add revocable input control and test disconnect recovery.
+
+## Security
+
+Read the [reporting policy](SECURITY.md) and [proposed security design](docs/security/README.md)
+before sharing diagnostics.
+
+## Contributing
+
+Follow the [issue and review process](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+No license has been selected. MIT is under consideration.
