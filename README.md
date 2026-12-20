@@ -7,11 +7,13 @@
 ## 프로젝트 소개
 
 Mote는 Mac에서 개인용 Windows PC를 낮은 지연 시간으로 조작할 수 있도록 설계 중인 원격 데스크톱 프로젝트입니다.
-현재 저장소에는 설계 문서와 개발 도구가 있습니다. 실행할 수 있는 클라이언트와 호스트는 아직 없습니다.
+현재 저장소에는 설계 문서, 개발 도구와 [Windows 로컬 화면 캡처 진단 도구](apps/windows-host/README.md)가 있습니다.
+진단 도구는 주 모니터의 해상도, 픽셀 포맷, FPS와 프레임 수집 시간을 보고하도록 구현했습니다.
+실제 기기 검증은 남아 있으며 원격 세션을 실행할 수 있는 클라이언트와 호스트는 아직 없습니다.
 
 ## 주요 기능
 
-다음 기능은 모두 구현할 예정입니다.
+다음 원격 기능은 모두 구현할 예정입니다.
 
 - Mac의 네이티브 앱 창에서 Windows 바탕 화면 보기
 - NVIDIA NVENC와 WebRTC를 이용한 H.264 영상 스트리밍
@@ -25,10 +27,10 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 
 ## 기술 스택
 
-| 구성 요소 | 도입 예정 기술 |
+| 구성 요소 | 사용 또는 도입 예정 기술 |
 | --- | --- |
 | macOS 클라이언트 | Swift, SwiftUI |
-| Windows 호스트 | Rust |
+| Windows 호스트 | Rust, Windows Graphics Capture, D3D11 |
 | 영상 | NVIDIA NVENC 기반 H.264 |
 | 전송 | WebRTC |
 
@@ -58,8 +60,8 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 ## 요구 사항
 
 저장소 검사에는 Git, Python 3.10 이상과 PyYAML이 필요합니다. 주 개발 장비는 MacBook Pro M5입니다.
-향후 클라이언트 개발에는 Xcode가 필요하며, 호스트 하드웨어 테스트에는 Windows, Rust와 H.264 NVENC를 지원하는 NVIDIA GPU가 필요합니다.
-최소 지원 OS 버전은 아직 정하지 않았습니다.
+향후 클라이언트 개발에는 Xcode가 필요하며, 향후 NVENC 하드웨어 테스트에는 Windows, Rust와 H.264 NVENC를 지원하는 NVIDIA GPU가 필요합니다.
+로컬 진단 도구는 Windows 10 1903 이상에서 D3D11을 사용하며 NVENC가 필요 없습니다. 최종 제품의 최소 지원 OS 버전은 미정입니다.
 
 ## 개발 로드맵
 
