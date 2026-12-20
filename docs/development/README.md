@@ -17,3 +17,31 @@ Windows에서는 저장소 복제 후 해당 디렉터리에서 `py -3 -m venv .
 새 파일은 Git이 검사 대상으로 인식하도록 먼저 스테이징합니다. 커밋 전에 `git diff --cached --check`를 실행하고
 `git diff --cached`로 변경 내용을 검토합니다. 로컬 설정은 Git이 무시하는 `*.local.*` 파일에 저장합니다.
 향후 플랫폼별 검사는 [테스트 계획](../testing/README.md)을 참고하세요.
+
+## Windows 캡처 도구 개발
+
+루트 Cargo 워크스페이스에는 현재 `apps/windows-host`만 포함됩니다. Rust 2024 에디션을 지원하는 최신 안정 Rust와 rustfmt, Clippy를 준비합니다.
+Windows x64에서는 Visual Studio Build Tools의 C++ 데스크톱 개발 도구와 Windows SDK를 설치합니다.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+macOS에서는 다음 명령으로 Windows API 바인딩과 플랫폼별 코드를 검사할 수 있습니다. MSVC 링크와 실제 캡처는 수행하지 않습니다.
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+```
+
+Windows x64에서 저장소 루트를 열고 다음 명령을 실행합니다.
+
+```powershell
+cargo build --locked --release -p mote-capture
+.\target\release\mote-capture.exe --primary 30
+```
+
+직접 빌드하지 않는 경우 해당 커밋의 GitHub Actions 실행에서 `mote-capture-windows-x64` 압축 파일을 받아 풉니다.
+본인이 검토한 커밋의 결과물인지 확인하세요. CI에서 실행 파일은 14일간 보관합니다.

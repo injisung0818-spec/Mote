@@ -7,11 +7,13 @@
 ## Project Overview
 
 Mote aims to let you use your own Windows PC from a Mac with low interaction latency.
-This repository contains design notes and development tooling. There is no runnable client or host yet.
+This repository contains design notes, development tooling and a [local Windows capture probe](apps/windows-host/README.md).
+The probe is designed to report primary display resolution, pixel format, FPS and frame acquisition time.
+Hardware validation is pending. There is no client or host for remote sessions yet.
 
 ## Features
 
-All features are planned.
+The following remote features are planned.
 
 - View the Windows desktop in a native Mac window.
 - Stream H.264 video using NVIDIA NVENC and WebRTC.
@@ -25,10 +27,10 @@ input back to the host. See the [session design](docs/architecture/README.md).
 
 ## Tech Stack
 
-| Component | Planned technology |
+| Component | Current or planned technology |
 | --- | --- |
 | macOS client | Swift and SwiftUI |
-| Windows host | Rust |
+| Windows host | Rust, Windows Graphics Capture, D3D11 |
 | Video | H.264 via NVIDIA NVENC |
 | Transport | WebRTC |
 
@@ -58,8 +60,8 @@ Open an issue before starting any work.
 ## Requirements
 
 Repository checks use Git, Python 3.10+ and PyYAML. The primary development machine
-is a MacBook Pro M5. Future client work will require Xcode. Host hardware testing will
-require Windows, Rust and an NVIDIA GPU with H.264 NVENC support. Minimum OS versions are undecided.
+is a MacBook Pro M5. Future client work will require Xcode. Future NVENC hardware testing will
+require Windows, Rust and an NVIDIA GPU with H.264 NVENC support. The local probe uses D3D11 on Windows 10 1903 or later and does not require NVENC. Minimum OS versions for the final product are undecided.
 
 ## Roadmap
 
