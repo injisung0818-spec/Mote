@@ -1,0 +1,49 @@
+name: Feature Request
+description: Propose a feature or planned project task.
+title: "feat(scope): "
+body:
+  - type: markdown
+    attributes:
+      value: Replace the title scope and add a summary. Omit private data. Follow SECURITY.md for vulnerabilities.
+  - type: textarea
+    id: purpose
+    attributes:
+      label: Purpose
+      description: Who needs this change and why?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: List affected components and exclusions.
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Implementation requirements
+      description: Specify constraints and failure handling. Note unknowns.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: List observable pass conditions as checkboxes.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test plan
+      description: Include positive and negative cases.
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Related documents
+      description: Link relevant designs or explain why none apply.
+    validations:
+      required: true
