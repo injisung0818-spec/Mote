@@ -1,4 +1,4 @@
-# Session policy
+# 세션 정책
 
-Model state transitions, permission changes and timeouts in Rust. Accept time and events
-as inputs so tests can exercise disconnects without a GPU or network.
+상태 전이, 권한 변경과 시간 초과를 Rust로 모델링할 계획입니다.
+시간과 이벤트를 외부에서 입력받아 GPU와 네트워크 없이도 연결 중단을 테스트할 수 있도록 합니다.

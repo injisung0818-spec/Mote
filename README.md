@@ -1,80 +1,85 @@
 # Mote
 
+**한국어** | [English](README.en.md)
+
 **Your PC, Anywhere.**
 
-## Project Overview
+## 프로젝트 소개
 
-Mote aims to let you use your own Windows PC from a Mac with low interaction latency.
-This repository contains design notes and development tooling. There is no runnable client or host yet.
+Mote는 Mac에서 개인용 Windows PC를 낮은 지연 시간으로 조작할 수 있도록 설계 중인 원격 데스크톱 프로젝트입니다.
+현재 저장소에는 설계 문서와 개발 도구가 있습니다. 실행할 수 있는 클라이언트와 호스트는 아직 없습니다.
 
-## Features
+## 주요 기능
 
-All features are planned.
+다음 기능은 모두 구현할 예정입니다.
 
-- View the Windows desktop in a native Mac window.
-- Stream H.264 video using NVIDIA NVENC and WebRTC.
-- Send keyboard and pointer input only with host authorization.
+- Mac의 네이티브 앱 창에서 Windows 바탕 화면 보기
+- NVIDIA NVENC와 WebRTC를 이용한 H.264 영상 스트리밍
+- 호스트가 허용한 경우에만 키보드와 포인터 입력 전송
 
-## Architecture
+## 시스템 아키텍처
 
-The Windows host would capture frames and encode them with NVENC. The macOS client
-would decode and display the video. A separate WebRTC data channel would carry authorized
-input back to the host. See the [session design](docs/architecture/README.md).
+Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라이언트가 영상을 디코딩해 표시하는 구조입니다.
+호스트가 허용한 입력은 별도의 WebRTC 데이터 채널을 통해 호스트로 전송할 계획입니다.
+자세한 흐름은 [세션 설계](docs/architecture/README.md)에서 확인할 수 있습니다.
 
-## Tech Stack
+## 기술 스택
 
-| Component | Planned technology |
+| 구성 요소 | 도입 예정 기술 |
 | --- | --- |
-| macOS client | Swift and SwiftUI |
-| Windows host | Rust |
-| Video | H.264 via NVIDIA NVENC |
-| Transport | WebRTC |
+| macOS 클라이언트 | Swift, SwiftUI |
+| Windows 호스트 | Rust |
+| 영상 | NVIDIA NVENC 기반 H.264 |
+| 전송 | WebRTC |
 
-## Project Structure
+## 프로젝트 구조
 
-| Path | Responsibility |
+| 경로 | 역할 |
 | --- | --- |
-| [apps/macos](apps/macos/README.md) | Client UI, playback and local input |
-| [apps/windows-host](apps/windows-host/README.md) | Capture, encoding and host permissions |
-| [crates/mote-core](crates/mote-core/README.md) | Platform-independent Rust session rules |
-| [crates/mote-protocol](crates/mote-protocol/README.md) | Rust wire types and validation |
-| [protocols](protocols/README.md) | Language-neutral contracts and fixtures |
-| [docs/architecture](docs/architecture/README.md) | Components and data flow |
-| [docs/decisions](docs/decisions/README.md) | Architecture decision records |
-| [docs/development](docs/development/README.md) | Local setup |
-| [docs/security](docs/security/README.md) | Threats and transport safeguards |
-| [docs/testing](docs/testing/README.md) | Checks and measurement plans |
-| [scripts](scripts/check.py) | Repository checks |
-| [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE) | Feature and bug intake |
-| [.github/workflows](.github/workflows/ci.yml) | Platform CI |
+| [apps/macos](apps/macos/README.md) | 클라이언트 UI, 영상 재생 및 로컬 입력 |
+| [apps/windows-host](apps/windows-host/README.md) | 화면 캡처, 인코딩 및 호스트 권한 관리 |
+| [crates/mote-core](crates/mote-core/README.md) | 플랫폼에 독립적인 Rust 세션 규칙 |
+| [crates/mote-protocol](crates/mote-protocol/README.md) | Rust 메시지 타입과 유효성 검사 |
+| [protocols](protocols/README.md) | 언어에 독립적인 통신 규격과 테스트 데이터 |
+| [docs/architecture](docs/architecture/README.md) | 구성 요소와 데이터 흐름 |
+| [docs/decisions](docs/decisions/README.md) | 아키텍처 의사결정 기록 |
+| [docs/development](docs/development/README.md) | 로컬 개발 환경 설정 |
+| [docs/security](docs/security/README.md) | 위협 분석과 전송 보안 대책 |
+| [docs/testing](docs/testing/README.md) | 검증 및 성능 측정 계획 |
+| [scripts](scripts/check.py) | 저장소 검사 |
+| [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE) | Issue 작성 양식 8종 |
+| [.github/workflows](.github/workflows/ci.yml) | 플랫폼별 CI |
 
-## Development Setup
+## 개발 환경 설정
 
-Clone the repository and follow the [local validation guide](docs/development/README.md).
-Open an issue before starting any work.
+저장소를 복제한 뒤 [로컬 검증 안내](docs/development/README.md)에 따라 환경을 설정하세요.
+모든 작업은 관련 Issue를 먼저 등록한 뒤 시작합니다.
 
-## Requirements
+## 요구 사항
 
-Repository checks use Git, Python 3.10+ and PyYAML. The primary development machine
-is a MacBook Pro M5. Future client work will require Xcode. Host hardware testing will
-require Windows, Rust and an NVIDIA GPU with H.264 NVENC support. Minimum OS versions are undecided.
+저장소 검사에는 Git, Python 3.10 이상과 PyYAML이 필요합니다. 주 개발 장비는 MacBook Pro M5입니다.
+향후 클라이언트 개발에는 Xcode가 필요하며, 호스트 하드웨어 테스트에는 Windows, Rust와 H.264 NVENC를 지원하는 NVIDIA GPU가 필요합니다.
+최소 지원 OS 버전은 아직 정하지 않았습니다.
 
-## Roadmap
+## 개발 로드맵
 
-1. Define pairing, permissions and a versioned session contract.
-2. Establish buildable platform targets and automated tests.
-3. Prototype view-only video and measure capture-to-display latency.
-4. Add revocable input control and test disconnect recovery.
+1. 기기 페어링, 권한, 버전별 세션 규격을 정의합니다.
+2. 플랫폼별 빌드 대상과 자동화 테스트를 구성합니다.
+3. 화면 보기 전용 시제품을 만들고 캡처부터 화면 표시까지의 지연 시간을 측정합니다.
+4. 입력 제어 권한을 부여하고 회수하는 기능을 추가한 뒤 연결 중단 시 복구 동작을 검증합니다.
 
-## Security
+## 보안
 
-Read the [reporting policy](SECURITY.md) and [proposed security design](docs/security/README.md)
-before sharing diagnostics.
+진단 정보를 공유하기 전에 [제보 정책](SECURITY.md)과 [보안 설계안](docs/security/README.md)을 확인하세요.
 
-## Contributing
+## 기여하기
 
-Follow the [issue and review process](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+문서, 주석, Issue, PR, 커밋 설명과 개발 논의는 한국어로 작성합니다.
+식별자, 파일명, 디렉터리명과 API 필드명은 영어로 작성합니다. 기술 용어는 영어로 표기해도 됩니다.
+루트 README 두 언어판은 함께 갱신하며 나머지 문서는 한국어로 작성합니다.
 
-## License
+[Issue 작성 및 리뷰 절차](CONTRIBUTING.md)와 [행동 강령](CODE_OF_CONDUCT.md)을 따라 주세요.
 
-No license has been selected. MIT is under consideration.
+## 라이선스
+
+아직 라이선스를 결정하지 않았습니다. MIT 라이선스를 검토하고 있습니다.

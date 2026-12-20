@@ -1,0 +1,51 @@
+name: 리팩터링
+description: 외부 동작을 유지하면서 내부 구조를 개선합니다.
+title: "refactor(scope): "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제목의 scope를 영어로 바꾸고 설명과 본문은 한국어로 작성하세요. 민감정보는 제외하세요.
+        취약점은 공개 Issue에 작성하지 말고 [보안 정책](https://github.com/injisung0818-spec/Mote/security/policy)에 따라 비공개로 제보하세요.
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 목적
+      description: 현재 구조에서 유지보수가 어려운 이유를 알려 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 작업 범위
+      description: 영향을 받는 구성 요소와 제외할 작업을 구분해 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: 구현 요구사항
+      description: 지켜야 할 조건, 예외 처리와 아직 정하지 않은 사항을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 조건
+      description: 검증 가능한 결과를 체크리스트로 작성해 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: 테스트 계획
+      description: 변경 전후 외부 동작과 인터페이스가 같은지 확인할 방법을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: 관련 문서
+      description: 관련 설계나 참고 자료의 링크를 남겨 주세요. 없다면 이유를 적어 주세요.
+    validations:
+      required: true

@@ -1,26 +1,31 @@
-## Summary
-<!-- What problem does this solve? -->
+## 작업 요약
+<!-- 해결하려는 문제와 변경 목적을 한국어로 설명하세요. -->
 
-## Related Issue
-Closes #<!-- issue number -->
+## 관련 Issue
+<!-- 아래 번호를 실제 Issue 번호로 바꾸세요. -->
+Closes #번호
 
-## Changes
-<!-- List changes by component. -->
+## 변경 사항
+<!-- 구성 요소별 변경 사항을 정리하세요. -->
 
-## Implementation Details
-<!-- Explain decisions, alternatives and constraints. -->
+## 구현 내용
+<!-- 선택한 방법과 이유, 검토한 대안과 제약을 적어 주세요. -->
 
-## Testing
-<!-- Record environment, commands, expected and observed results. Explain skipped builds or tests. -->
+## 테스트 방법
+<!-- 실행 환경, 명령, 재현 순서와 기대 결과를 적어 주세요. -->
 
-## Performance Impact
-<!-- Report latency, memory and CPU/GPU measurements or explain why unaffected. -->
+## 테스트 결과
+<!-- 실제 결과와 CI 링크, 생략한 빌드나 테스트 및 이유를 남겨 주세요. -->
 
-## Security Impact
-<!-- Address permissions, sensitive data and trust boundaries or explain why unaffected. -->
+## 성능 영향
+<!-- 지연 시간, 메모리, CPU와 GPU 사용량의 변화 또는 영향이 없는 이유를 적어 주세요. -->
 
-## Checklist
-- [ ] Linked the issue and checked its acceptance criteria.
-- [ ] Updated relevant documentation and tests.
-- [ ] Reviewed the diff and attachments for sensitive information.
-- [ ] Verified applicable build, test and CI results for the latest commit before merge.
+## 보안 영향
+<!-- 권한, 민감정보, 신뢰 경계의 변화 또는 영향이 없는 이유를 적어 주세요. -->
+
+## 확인 목록
+- [ ] 관련 Issue를 연결하고 완료 조건을 확인했습니다.
+- [ ] 관련 문서와 테스트를 갱신했습니다.
+- [ ] 루트 README를 수정했다면 두 언어판의 정보와 링크를 대조했습니다.
+- [ ] 변경 내용과 첨부 파일에 민감정보가 없는지 확인했습니다.
+- [ ] 병합 전 최신 커밋의 해당 빌드, 테스트 및 CI 결과를 확인했습니다.

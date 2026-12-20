@@ -1,4 +1,4 @@
-# Windows host
+# Windows 호스트
 
-Rust adapters will own capture, NVENC resources and Windows input APIs. Enforce host consent
-before dispatch and release held keys when a session ends.
+Rust 어댑터가 화면 캡처, NVENC 리소스와 Windows 입력 API를 관리하도록 설계합니다.
+입력을 전달하기 전에 호스트의 승인을 확인하고 세션 종료 시 눌린 키를 모두 해제합니다.

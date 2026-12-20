@@ -1,10 +1,10 @@
-# Code of conduct
+# 프로젝트 참여자 행동 강령
 
-Be respectful in issues, reviews and project discussions. Explain disagreements with evidence,
-welcome newcomers and respect privacy. Harassment, threats, discriminatory remarks, unwanted
-contact and publication of private information are unacceptable.
+Issue, 코드 리뷰와 토론에서 서로를 존중합니다. 의견이 다르면 근거를 들어 설명하고 처음 참여하는 사람을 환영합니다.
+모든 참여자의 사생활을 보호합니다. 괴롭힘, 위협, 차별적 발언, 원치 않는 연락과 개인정보 공개를 금지합니다.
 
-Report abuse using GitHub’s reporting tools or contact a maintainer privately with relevant links.
-Avoid reposting harmful material. Maintainers should protect reporter privacy, hear affected parties
-and recuse themselves from conflicts. Depending on severity they may remove content, issue a warning
-or restrict participation. Retaliation is prohibited.
+문제가 발생하면 GitHub 신고 도구를 이용하거나 관련 링크를 관리자에게 비공개로 전달하세요.
+피해를 줄 수 있는 내용을 다시 게시하지 마세요. 신고자에 대한 보복은 금지합니다.
+
+관리자는 신고자의 개인정보를 보호하고 관련 당사자의 의견을 듣습니다. 이해관계가 얽힌 관리자는 해당 사안의 처리에서 빠집니다.
+사안의 심각성에 따라 게시물을 삭제하거나 경고 또는 참여 제한 조치를 할 수 있습니다.

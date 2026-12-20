@@ -1,5 +1,5 @@
-# Wire contracts
+# 통신 규격
 
-Specify version negotiation, message sizes, coordinate units and failure behavior before coding.
-Publish synthetic valid and invalid fixtures for Swift and Rust. Require both peers to reject
-unsupported major versions before granting capabilities.
+구현 전에 버전 협상 방식, 메시지 크기, 좌표 단위와 오류 발생 시 동작을 정의합니다.
+Swift와 Rust가 공유할 정상·오류 테스트 데이터를 가상으로 만들어 제공합니다.
+양쪽 기기 모두 기능을 허용하기 전에 지원하지 않는 주 버전을 거부해야 합니다.

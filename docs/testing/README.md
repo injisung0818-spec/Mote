@@ -1,13 +1,13 @@
-# Validation plan
+# 검증 계획
 
-Both CI runners check tracked Markdown paths, text formatting, issue forms and configuration.
-Review workflow changes locally with `actionlint`. No application targets exist yet.
+두 CI 환경에서 Git이 추적하는 Markdown 경로, 텍스트 형식, Issue 양식과 설정을 검사합니다.
+워크플로 변경 시 로컬에서 `actionlint`를 실행합니다. 아직 빌드할 앱은 없습니다.
 
-When targets land, add Xcode build and XCTest on macOS, and Cargo build and tests on Windows.
-Run shared protocol fixtures on both. Cover invalid certificates, fingerprint substitution,
-expired invitations, view-only input rejection and disconnect during a held key.
+앱이 생기면 macOS에 Xcode 빌드와 XCTest를, Windows에 Cargo 빌드와 테스트를 추가합니다.
+두 플랫폼에서 같은 프로토콜 테스트 데이터를 사용합니다. 잘못된 인증서, 지문 바꿔치기, 만료된 초대,
+보기 전용 세션의 입력 거부와 키를 누른 상태에서의 연결 중단을 검증합니다.
 
-Use a dedicated NVENC-capable Windows machine for hardware tests with synthetic scenes.
-Record resolution, frame rate, codec settings, loss and network delay. Measure median and p95
-capture-to-display latency with synchronized clocks or an external camera. Report dropped frames
-and sample count alongside latency. Establish a baseline before setting regression limits.
+하드웨어 테스트에는 NVENC를 지원하는 전용 Windows 장비와 가상 화면을 사용합니다.
+해상도, 프레임률, 코덱 설정, 패킷 손실과 네트워크 지연을 기록합니다.
+동기화된 시계나 외부 카메라로 캡처부터 화면 표시까지의 지연 시간을 측정해 중앙값과 95백분위수(p95)를 구합니다.
+누락된 프레임 수와 표본 수도 함께 보고합니다. 성능 저하 판정 기준은 기준 성능을 측정한 뒤 정합니다.
