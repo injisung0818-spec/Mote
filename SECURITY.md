@@ -1,20 +1,21 @@
-# Security policy
+# 보안 정책
 
-Mote has no released or supported builds. Reports about design and tooling are welcome.
+아직 배포하거나 지원하는 빌드는 없습니다. 설계와 개발 도구에서 발견한 문제도 제보할 수 있습니다.
 
-## Private disclosure
+## 보안 취약점 제보 방법
 
-Use [GitHub private reporting](https://github.com/injisung0818-spec/Mote/security/advisories/new)
-if available. Otherwise ask the maintainer for a private channel in a generic issue without
-technical details. Share the affected revision, impact and a minimal sanitized reproduction
-privately. Coordinate disclosure with the maintainer.
+가능하면 [GitHub 비공개 제보](https://github.com/injisung0818-spec/Mote/security/advisories/new)를 이용하세요.
+이 기능을 사용할 수 없다면 공개 Issue에는 기술적 세부 사항을 제외하고 비공개 연락 수단만 요청하세요.
+영향을 받는 커밋, 예상 피해와 민감정보를 제거한 최소 재현 절차는 비공개로 전달하세요. 공개 시점과 방법은 관리자와 협의합니다.
 
-## Public contributions
+## 민감정보 관리
 
-Never commit or attach API keys, tokens, private keys, signing certificates, personal IP addresses,
-network settings, local configuration, session descriptions, raw logs or screen recordings.
-Use synthetic examples. Inspect staged changes and attachments manually.
-If a secret leaks, revoke or rotate it immediately and notify the maintainer privately.
-Removing the latest copy alone leaves history exposed.
+API 키, 토큰, 개인키, 서명 인증서, 개인 IP 주소, 네트워크 설정, 로컬 설정, 세션 설명, 원본 로그와 화면 녹화는 커밋하거나 첨부하지 않습니다.
+예시는 가상 데이터로 만들고 스테이징한 변경과 첨부 파일을 직접 확인합니다.
+비밀정보가 노출되면 즉시 폐기하거나 교체하고 관리자에게 비공개로 알립니다. 최신 파일에서 지워도 이전 커밋에는 남아 있습니다.
 
-See the [transport proposal](docs/security/README.md).
+## 인증 및 암호화 정책
+
+구현 시 양쪽 기기의 신원을 확인하고 호스트의 화면 보기 승인과 입력 제어 승인을 구분합니다.
+시그널링에는 TLS 1.3을 사용하고 인증서 검증에 실패하면 연결을 중단합니다.
+WebRTC 영상과 데이터 채널의 보호 방식, 권한 회수 및 자격 증명 관리는 [보안 설계안](docs/security/README.md)을 따릅니다.

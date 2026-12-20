@@ -1,12 +1,12 @@
-# Proposed session architecture
+# 세션 아키텍처 설계안
 
-1. Pair the devices and authenticate signaling. Negotiate protocol version and video capabilities.
-2. Establish WebRTC connectivity and verify peer identity. Keep capture disabled until host approval.
-3. Send captured frames through NVENC to a video track. Decode on macOS and present the latest frame.
-   Bound queues and discard stale frames before encoding when the pipeline falls behind.
-4. Enable the return data channel for input only after a separate control grant.
-   Validate each event against current session state on Windows.
-5. On disconnect, revoke control, release held input and stop capture. Reconnect with fresh authorization.
+1. 두 기기를 페어링하고 시그널링을 인증합니다. 프로토콜 버전과 지원하는 영상 기능을 협상합니다.
+2. WebRTC 연결을 맺고 상대 기기의 신원을 확인합니다. 호스트가 승인할 때까지 화면 캡처를 시작하지 않습니다.
+3. 캡처한 프레임을 NVENC로 인코딩해 영상 트랙으로 전송합니다. macOS에서 디코딩한 최신 프레임을 표시합니다.
+   대기열 크기를 제한하고 처리가 밀리면 인코딩 전에 오래된 프레임을 버립니다.
+4. 입력 제어를 별도로 승인받은 뒤에만 클라이언트에서 호스트로 입력을 보내는 데이터 채널을 활성화합니다.
+   Windows 호스트는 각 이벤트를 현재 세션 상태에 따라 검증합니다.
+5. 연결이 끊기면 제어 권한을 회수하고 눌린 키와 버튼을 해제한 뒤 캡처를 중단합니다. 재연결 시 새로 승인을 받습니다.
 
-Signaling deployment, NAT traversal services and library choices remain open.
-Record decisions in the [decision log](../decisions/README.md).
+시그널링 배포 방식, NAT 통과 서비스와 라이브러리는 아직 정하지 않았습니다.
+결정 사항은 [의사결정 기록](../decisions/README.md)에 남깁니다.

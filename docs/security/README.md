@@ -1,19 +1,18 @@
-# Proposed TLS and WebRTC security model
+# TLS 및 WebRTC 보안 설계안
 
-Protect desktop content, input events, credentials and network metadata. Assume an attacker can
-observe traffic, replay signaling messages or substitute a peer through compromised signaling.
+화면 내용, 입력 이벤트, 자격 증명과 네트워크 메타데이터를 보호합니다.
+공격자가 트래픽을 관찰하거나 시그널링 메시지를 재전송하거나 시그널링을 침해해 상대 기기를 바꿔치기할 수 있다고 가정합니다.
 
-- Require HTTPS or WSS with TLS 1.3 for signaling. Verify hostname and certificate chain.
-  Reject invalid certificates and plaintext fallback. Disable early data for session changes.
-- Authenticate both devices. Bind the expected DTLS fingerprint to the paired identity and fresh
-  session through an independently authenticated exchange. Reject mismatches and expired or reused
-  invitations. The pairing mechanism needs review before implementation.
-- Use WebRTC DTLS-SRTP for media and SCTP over DTLS for data channels. Reject unprotected media.
-  Use maintained libraries and short-lived TURN credentials. Evaluate relay-only mode for IP privacy.
-- Require visible host consent for viewing and separate revocable control permission.
-  Recheck permissions on each input event. End access immediately on revocation.
-- Store credentials in OS secret stores. Exclude SDP, ICE candidates, tokens, frames and keystrokes
-  from diagnostics. Test with synthetic devices and data.
+- 시그널링에는 TLS 1.3 기반 HTTPS 또는 WSS를 사용합니다. 호스트 이름과 인증서 체인을 확인합니다.
+  유효하지 않은 인증서와 평문 연결로의 전환을 거부합니다. 세션 변경 요청에는 TLS 초기 데이터 전송을 사용하지 않습니다.
+- 양쪽 기기를 인증합니다. 별도로 인증한 경로에서 페어링한 기기의 신원과 새 세션에 대응하는 DTLS 지문을 확인합니다.
+  지문이 일치하지 않거나 초대가 만료됐거나 이미 사용된 경우 연결을 거부합니다. 페어링 방식은 구현 전에 검토합니다.
+- WebRTC 미디어에는 DTLS-SRTP를, 데이터 채널에는 SCTP over DTLS를 사용합니다. 보호되지 않은 미디어는 거부합니다.
+  유지보수가 이어지는 라이브러리와 유효 기간이 짧은 TURN 자격 증명을 사용합니다. IP 보호를 위해 릴레이 전용 모드도 검토합니다.
+- 호스트가 화면 보기 요청을 직접 확인하고 승인하도록 합니다. 입력 제어 권한은 별도로 부여하고 언제든 회수할 수 있게 합니다.
+  입력 이벤트마다 권한을 다시 확인하고 권한을 회수하면 해당 접근을 즉시 차단합니다.
+- 자격 증명은 OS 보안 저장소에 보관합니다. 진단 정보에서 SDP, ICE 후보, 토큰, 영상 프레임과 키 입력을 제외합니다.
+  테스트에는 가상 기기와 가상 데이터를 사용합니다.
 
-Review against [WebRTC Security Architecture](https://www.rfc-editor.org/rfc/rfc8827.html)
-and [TLS recommendations](https://www.rfc-editor.org/rfc/rfc9325.html).
+검토 기준은 [WebRTC 보안 아키텍처](https://www.rfc-editor.org/rfc/rfc8827.html)와
+[TLS 권고 사항](https://www.rfc-editor.org/rfc/rfc9325.html)입니다.

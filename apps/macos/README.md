@@ -1,4 +1,4 @@
-# macOS client
+# macOS 클라이언트
 
-SwiftUI will own session controls and connection status. Keep decoding off the UI thread.
-Map pointer coordinates to the displayed frame and stop forwarding input on focus loss.
+SwiftUI에서 세션 제어와 연결 상태 표시를 담당하도록 설계합니다. 영상 디코딩은 UI 스레드 밖에서 처리합니다.
+포인터 좌표를 표시 중인 프레임에 맞게 변환하고 창이 포커스를 잃으면 입력 전송을 중단합니다.

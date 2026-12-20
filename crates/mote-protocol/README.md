@@ -1,4 +1,4 @@
-# Rust protocol implementation
+# Rust 프로토콜 구현 계획
 
-Parse bounded messages and validate versions against the [contract](../../protocols/README.md).
-Keep OS calls and permission decisions outside the parser.
+메시지 크기를 제한하고 [통신 규격](../../protocols/README.md)에 따라 버전을 검증합니다.
+OS 호출과 권한 판단은 파서 밖에서 처리합니다.

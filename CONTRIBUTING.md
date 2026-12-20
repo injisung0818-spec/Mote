@@ -1,23 +1,62 @@
-# Contributing to Mote
+# Mote 기여 안내
 
-1. Search for an existing issue or open one before any development, including documentation and refactoring.
-   Use the feature form for planned work and the bug form for defects. For vulnerabilities follow [SECURITY.md](SECURITY.md).
-2. Specify purpose, scope, requirements, measurable acceptance criteria, a test plan and related documents.
-   Replace the suggested title prefix as appropriate, for example `docs(security): define pairing assumptions`.
-3. Branch from stable `main`. Include the issue number and a short description, as in `feature/42-session-state`.
+## 개발 시작 방법
 
-| Prefix | Use |
+1. 문서 수정과 리팩터링을 포함한 모든 작업은 기존 Issue를 검색하고, 관련 Issue가 없으면 새로 등록한 뒤 시작합니다.
+2. [개발 환경](docs/development/README.md)을 설정하고 최신 `main`에서 작업 브랜치를 만듭니다.
+3. 완료 조건을 기준으로 변경 범위를 정하고 [테스트 계획](docs/testing/README.md)을 확인합니다.
+
+## 언어 정책
+
+문서, 코드 주석, Issue와 PR의 제목·본문, 커밋 설명·본문, 리뷰와 개발 논의는 한국어로 작성합니다.
+기술 용어는 영어 원문을 유지해도 됩니다. 루트의 [한국어 README](README.md)와 [영어 README](README.en.md)만 두 언어로 제공합니다.
+한쪽을 수정하면 같은 PR에서 다른 쪽도 갱신하고 목차 순서, 구현 상태, 요구 사항과 링크를 대조합니다.
+
+## 브랜치 규칙
+
+안정적인 버전을 유지하는 `main`에 승인 없이 직접 푸시하지 않습니다.
+브랜치 이름은 `feature/42-session-state`처럼 유형 뒤에 Issue 번호와 짧은 영어 설명을 붙입니다.
+
+| 접두사 | 용도 |
 | --- | --- |
-| `feature/` | New functionality |
-| `fix/` | Bug fixes |
-| `docs/` | Documentation |
-| `refactor/` | Internal restructuring |
+| `feature/` | 신규 기능 |
+| `fix/` | 버그 수정 |
+| `docs/` | 문서 작업 |
+| `refactor/` | 내부 구조 개선 |
 
-Use Conventional Commits for commits and PR titles, for example `fix(protocol): reject unsupported versions`.
-Keep each PR focused. Run the [checks](docs/development/README.md) and inspect the staged diff for private data.
+## 커밋 규칙
 
-Open a PR against main with `Closes #42` using the actual issue number. Record commands, environments,
-observed results, skipped checks and reasons. Describe latency and security implications.
-Reviewers must verify acceptance criteria and inspect all applicable build and test results on the latest
-revision before merging. Resolve failures first. Use squash merge by default with a conventional title.
-Do not push directly to main without explicit approval.
+Conventional Commits 형식인 `<type>(<scope>): <한국어 설명>`을 사용합니다.
+유형과 범위는 영어로 쓰며 범위는 생략할 수 있습니다. 본문에는 변경 이유와 제약을 한국어로 기록합니다.
+
+```text
+feat(host): Windows 화면 캡처 기능 구현
+feat(client): 원격 데스크톱 화면 추가
+fix(transport): 연결 시간 초과 오류 수정
+perf(encoder): 영상 인코딩 성능 개선
+refactor(protocol): 메시지 처리 구조 개선
+test(host): 화면 캡처 테스트 추가
+docs: 아키텍처 문서 작성
+chore: 개발 환경 설정 개선
+```
+
+## Issue 작성 방법
+
+기능 추가, 버그 수정, 기능 개선, 성능 개선, 기술 조사, 문서 작성, 보안, 리팩터링 중 하나를 선택합니다.
+제목은 커밋 형식에 맞춰 범위와 한국어 설명을 작성합니다.
+목적, 작업 범위, 구현 요구사항, 검증 가능한 완료 조건, 테스트 계획, 관련 문서를 기재합니다.
+취약점은 [비공개 제보 절차](SECURITY.md)를 따릅니다.
+
+## PR 작성 방법
+
+하나의 PR에는 하나의 목적에 필요한 변경만 담습니다. 제출 전에 로컬 검사를 실행하고 스테이징한 변경에서 민감정보를 확인합니다.
+제목은 커밋 규칙에 맞추고 대상 브랜치는 `main`으로 지정합니다. 본문에 `Closes #42`처럼 실제 Issue 번호를 적습니다.
+변경 사항과 구현 근거, 테스트 환경·명령·예상 결과·실제 결과, 생략한 검사와 이유, 지연 시간 및 보안에 미치는 영향을 기록합니다.
+
+리뷰어는 최신 커밋의 완료 조건과 해당하는 모든 빌드·테스트 결과를 확인합니다.
+실패한 검사를 해결한 뒤 병합합니다. 기본 병합 방식은 Squash Merge이며 병합 커밋에도 같은 커밋 규칙을 적용합니다.
+
+## 코드 작성 규칙
+
+변수명, 함수명, 클래스명, 타입명, 파일명, 디렉터리명과 API 필드명은 영어로 작성합니다.
+주석은 설계 의도와 제약을 한국어로 설명합니다. 들여쓰기와 줄바꿈은 [.editorconfig](.editorconfig)를 따릅니다.

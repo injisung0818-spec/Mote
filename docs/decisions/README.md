@@ -1,7 +1,7 @@
-# Architecture decision records
+# 아키텍처 의사결정 기록
 
-For each significant choice, add a numbered Markdown file such as `0001-pairing.md`.
-Link the issue and record status, context, alternatives, decision, trade-offs and validation.
-Move from proposed to accepted after review. Preserve old records and link superseding decisions.
+중요한 결정마다 `0001-pairing.md`처럼 번호를 붙인 Markdown 파일을 추가합니다.
+관련 Issue를 연결하고 상태, 배경, 대안, 결정, 장단점과 검증 방법을 기록합니다.
+리뷰를 거쳐 채택하면 상태를 ‘제안’에서 ‘채택’으로 변경합니다. 기존 기록을 보존하고 이를 대체하는 새 결정의 링크를 추가합니다.
 
-The first proposed topic is how to bind a paired device to a WebRTC session when signaling is compromised.
+첫 검토 주제는 시그널링이 침해된 상황에서도 페어링한 기기와 WebRTC 세션의 연결 관계를 검증하는 방법입니다.
