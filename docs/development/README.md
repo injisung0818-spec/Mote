@@ -45,3 +45,14 @@ cargo build --locked --release -p mote-capture
 
 직접 빌드하지 않는 경우 해당 커밋의 GitHub Actions 실행에서 `mote-capture-windows-x64` 압축 파일을 받아 풉니다.
 본인이 검토한 커밋의 결과물인지 확인하세요. CI에서 실행 파일은 14일간 보관합니다.
+
+## NVENC 개발 환경
+
+Windows x64 빌드는 Cargo.lock에 고정한 `rusty_nvenc` 0.7.1을 사용합니다. 빌드에 NVIDIA SDK 설치나 GPU가 필요하지 않습니다.
+인코딩 실행 시에만 NVIDIA 어댑터와 API 12.1 호환 드라이버를 확인합니다.
+실기 장비에서 프로그램이 인식한 GPU는 NVIDIA GeForce RTX 3050입니다. 사용한 NVENC API는 12.1이고 드라이버의 지원 상한은 13.0이었습니다. 재측정 시 두 값을 구분해 기록하세요. 다른 운영체제에서는 공통 설정과 비트스트림 테스트만 가능합니다.
+
+PR 전 실기 테스트를 위해 `feature/*-nvenc-h264` 푸시도 기존 두 플랫폼 검사를 실행합니다.
+Windows CI는 드라이버 부재 오류를 별도 이름의 존재하지 않는 DLL로 검증하고, H.264 설정 조합을 검사합니다.
+릴리스 파일을 공유할 때는 `apps/windows-host/third-party` 고지 폴더도 함께 제공하세요.
+[CLI 옵션](../../apps/windows-host/README.md)과 [실기 절차](../testing/README.md)를 참고하세요.

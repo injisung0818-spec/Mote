@@ -1,64 +1,57 @@
-use std::{process::ExitCode, time::Duration};
+use mote_capture::options::{Options, USAGE, parse};
+use std::process::ExitCode;
 
 #[cfg(windows)]
 mod capture;
 #[cfg(any(windows, test))]
 mod metrics;
-
-fn duration(mut args: impl Iterator<Item = String>) -> Option<Duration> {
-    if args.next()?.as_str() != "--primary" {
-        return None;
-    }
-    let seconds = args.next()?.parse::<u64>().ok()?;
-    (args.next().is_none() && (1..=600).contains(&seconds)).then(|| Duration::from_secs(seconds))
-}
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod pipeline;
 
 #[cfg(not(windows))]
-fn run(_: Duration) -> Result<(), Box<dyn std::error::Error>> {
+fn run(_: Options) -> Result<(), Box<dyn std::error::Error>> {
     Err("Windows 대화형 데스크톱에서만 캡처할 수 있습니다.".into())
 }
 
 #[cfg(windows)]
-fn run(limit: Duration) -> Result<(), Box<dyn std::error::Error>> {
+fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "주 모니터를 최대 {}초 동안 캡처합니다. Ctrl+C로 중지합니다.",
-        limit.as_secs()
+        options.limit.as_secs()
     );
-    let mut previous = None;
-    capture::run(limit, |frame| {
-        let info = (frame.width, frame.height, frame.format);
-        if previous != Some(info) {
-            println!(
-                "{}x{} BGRA8_UNORM (DXGI {})",
-                frame.width, frame.height, frame.format.0
-            );
-            previous = Some(info);
-        }
-        // 실제 텍스처는 이 호출 안에서만 사용한다. 픽셀을 읽거나 저장하지 않는다.
-        let _texture = frame.texture;
-    })
+    capture::run(options)
 }
 
 fn main() -> ExitCode {
-    let Some(limit) = duration(std::env::args().skip(1)) else {
-        eprintln!("사용법: mote-capture --primary <초(1~600)>");
-        return ExitCode::from(2);
-    };
-    match run(limit) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("캡처 실패: {error}");
-            ExitCode::FAILURE
+    let options = match parse(std::env::args().skip(1)) {
+        Ok(options) => options,
+        Err(e) => {
+            eprintln!("{e}\n{USAGE}");
+            return ExitCode::from(2);
         }
+    };
+    let encoding = options.encode.is_some();
+    let code = match run(options) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("캡처 진단 실패: {error}");
+            if encoding { 3 } else { 1 }
+        }
+    };
+    if encoding {
+        println!("종료 코드: {code}");
     }
+    ExitCode::from(code)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::time::Duration;
 
     fn parse(input: &str) -> Option<Duration> {
-        duration(input.split_whitespace().map(String::from))
+        super::parse(input.split_whitespace().map(String::from))
+            .ok()
+            .map(|o| o.limit)
     }
 
     #[test]

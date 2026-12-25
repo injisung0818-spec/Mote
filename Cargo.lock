@@ -6,6 +6,7 @@ version = 4
 name = "mote-capture"
 version = "0.1.0"
 dependencies = [
+ "rusty_nvenc",
  "windows",
 ]
 
@@ -26,6 +27,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "rusty_nvenc"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ded57864b40af3b6be57bc3b9979dd80e291abf4da5a6f73936500b8caed810"
 
 [[package]]
 name = "syn"

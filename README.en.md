@@ -8,8 +8,11 @@
 
 Mote aims to let you use your own Windows PC from a Mac with low interaction latency.
 This repository contains design notes, development tooling and a [local Windows capture probe](apps/windows-host/README.md).
-The probe is designed to report primary display resolution, pixel format, FPS and frame acquisition time.
-Hardware validation is pending. There is no client or host for remote sessions yet.
+The probe reports primary display resolution, pixel format, FPS and frame acquisition time.
+Tests on an NVIDIA GeForce RTX 3050 confirmed NVENC H.264 encoding, QHD file output and playback in VLC.
+With a 60 FPS target, output averaged 46.80 FPS at FHD, 48.50 FPS at QHD and 50.53 FPS when saving QHD to disk.
+Average input was below 60 FPS in all three runs. Mean time from GPU input preparation to output reception exceeded the 5 ms target in each run.
+[Windows hardware tests](docs/testing/README.md) confirmed QHD frame reception and Ctrl+C shutdown. There is no client or host for remote sessions yet.
 
 ## Features
 
@@ -60,13 +63,12 @@ Open an issue before starting any work.
 ## Requirements
 
 Repository checks use Git, Python 3.10+ and PyYAML. The primary development machine
-is a MacBook Pro M5. Future client work will require Xcode. Future NVENC hardware testing will
-require Windows, Rust and an NVIDIA GPU with H.264 NVENC support. The local probe uses D3D11 on Windows 10 1903 or later and does not require NVENC. Minimum OS versions for the final product are undecided.
+is a MacBook Pro M5. Future client work will require Xcode. Building the probe requires Rust. Encoding requires Windows x64, an NVIDIA GPU with H.264 NVENC support and driver 531.61 or newer. Capture-only mode uses D3D11 on Windows 10 1903 or later and does not require NVENC. Minimum OS versions for the final product are undecided.
 
 ## Roadmap
 
 1. Define pairing, permissions and a versioned session contract.
-2. Establish buildable platform targets and automated tests.
+2. Analyze WGC delivery and FPS limiting, then reduce GPU processing time to target sustained 60 FPS at FHD and QHD. Validate 30 FPS mode and long-run stability, and expand automated tests.
 3. Prototype view-only video and measure capture-to-display latency.
 4. Add revocable input control and test disconnect recovery.
 
