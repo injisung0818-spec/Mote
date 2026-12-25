@@ -54,6 +54,8 @@ struct State {
     clock: Option<Instant>,
     error: Option<&'static str>,
     eof: bool,
+    end: Option<Instant>,
+    size: Option<(u32, u32)>,
     requests: usize,
     errors: usize,
     skips: usize,
@@ -144,6 +146,7 @@ impl Player {
                             Ok(buffer) => {
                                 sync = true;
                                 if measured {
+                                    s.size = Some(u.config.size);
                                     s.decoded.add(ready - start)
                                 }
                                 if s.latest
@@ -176,6 +179,7 @@ impl Player {
             let result = run();
             let mut s = shared.lock().unwrap();
             s.error = result.err();
+            s.end = Some(Instant::now());
             s.eof = true;
         }));
         p
@@ -198,6 +202,10 @@ impl Player {
         }
         false
     }
+    pub fn successful(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        s.error.is_none() && s.errors == 0 && s.decoded.count > 0
+    }
     pub fn finished(&self) -> bool {
         let s = self.shared.lock().unwrap();
         s.eof && s.latest.is_none()
@@ -207,13 +215,26 @@ impl Player {
         if let Some(e) = s.error {
             return format!("오류 · {e}");
         }
-        let secs = s.clock.map_or(0., |t| t.elapsed().as_secs_f64()).max(0.1);
-        let label = if s.eof {
-            "종료"
-        } else if s.decoded.count == 0 {
-            "준비 중"
-        } else {
-            "HW · 420f"
+        let secs = s
+            .clock
+            .map_or(0., |t| {
+                s.end
+                    .unwrap_or_else(Instant::now)
+                    .saturating_duration_since(t)
+                    .as_secs_f64()
+            })
+            .max(1. / self.fps as f64);
+        let label = match s.size {
+            None => "준비 중".to_owned(),
+            Some((w, h)) => format!(
+                "{}HW · {} · {w}×{h}",
+                if s.eof { "종료 · " } else { "" },
+                if self.pixel == crate::decoder::FULL {
+                    "420f"
+                } else {
+                    "420v"
+                }
+            ),
         };
         format!(
             "{label}    디코딩 {:.1} FPS / {:.2} ms    제출 {:.1} FPS    준비 {:.2} ms    누락 {}    오류 {}",

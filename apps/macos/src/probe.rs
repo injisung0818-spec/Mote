@@ -109,7 +109,7 @@ pub fn run() -> Result<()> {
     }
     println!("gpu={} ready_to_finish={}", gpu.summary(), wait.summary());
     player.report();
-    if player.callbacks == 0 {
+    if !player.successful() || player.callbacks == 0 {
         return Err("GPU 완료 프레임 없음");
     }
     Ok(())
