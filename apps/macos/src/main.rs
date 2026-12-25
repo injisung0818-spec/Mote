@@ -18,6 +18,13 @@ fn main() {
         }
         return;
     }
+    if std::env::var("MOTE_RENDERER").as_deref() == Ok("gpui-metal") {
+        if let Err(e) = probe::run() {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     app::run()
 }
 #[cfg(not(target_os = "macos"))]
@@ -29,3 +36,8 @@ mod annex;
 
 #[cfg(target_os = "macos")]
 mod decoder;
+#[cfg(target_os = "macos")]
+mod player;
+
+#[cfg(target_os = "macos")]
+mod probe;

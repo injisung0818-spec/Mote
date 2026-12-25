@@ -11,6 +11,8 @@ objc2-core-video = "=0.3.2"
 objc2-core-foundation = "=0.3.2"
 image = { version = "0.25", default-features = false }
 h264-reader = "=0.10.0"
+gpui_platform_apple = { version = "=0.3.0", features = ["bench-support", "runtime_shaders"] }
+objc2-metal = { version = "=0.3.2", default-features = false, features = ["MTLCommandBuffer"] }
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"

@@ -37,6 +37,7 @@ fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
     ((0.0..=1.).contains(&u) && (0.0..=1.).contains(&v)).then_some((u, v))
 }
 struct Viewer {
+    player: Option<crate::player::Player>,
     focus: FocusHandle,
     mode: usize,
     image: bool,
@@ -59,7 +60,24 @@ impl Viewer {
         .detach();
         let image = std::env::var_os("MOTE_IMAGE").is_some();
         let bench = std::env::var_os("MOTE_BENCH").is_some();
+        let player = std::env::var_os("MOTE_H264").map(|path| {
+            crate::player::Player::new(
+                path.into(),
+                if std::env::var("MOTE_FPS").as_deref() == Ok("30") {
+                    30
+                } else {
+                    60
+                },
+                crate::decoder::FULL,
+                std::env::var("MOTE_SECONDS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|v| *v <= 86400),
+                true,
+            )
+        });
         Self {
+            player,
             focus,
             mode: 0,
             image,
@@ -163,7 +181,25 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.request_animation_frame();
-        self.update_video(window, cx);
+        if let Some(player) = self.player.as_mut() {
+            let start = Instant::now();
+            if let Some(p) = player.take() {
+                self.source.clear(window);
+                self.source.frame = Some(Frame::Video(p.buffer.0.clone()));
+                if player.submit(&p, start) {
+                    cx.on_next_frame(window, |this, _, _| {
+                        if let Some(player) = this.player.as_mut() {
+                            player.callbacks += 1
+                        }
+                    });
+                }
+            } else if player.finished() && player.seconds.is_some() {
+                player.report();
+                cx.quit();
+            }
+        } else {
+            self.update_video(window, cx);
+        }
         let (w, fps) = MODES[self.mode];
         let s = &self.stats;
         let status = format!(
@@ -179,6 +215,7 @@ impl Render for Viewer {
                 "420f · Metal"
             }
         );
+        let status = self.player.as_ref().map_or(status, |p| p.status());
         let video = match &self.source.frame {
             Some(Frame::Video(v)) => surface(v.clone()).size_full().into_any_element(),
             Some(Frame::Image(i)) => img(i.clone())

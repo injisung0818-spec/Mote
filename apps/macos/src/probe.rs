@@ -1,0 +1,90 @@
+//! 윈도 서버의 가시성이나 화면 주기에 의존하지 않는 GPU 비교.
+use crate::{
+    annex::Result,
+    decoder::{Buffer, FULL},
+    player::{Player, Samples},
+};
+use gpui::{Bounds, ContentMask, DevicePixels, PaintSurface, Point, ScaledPixels, Scene, size};
+use gpui_platform_apple::metal_renderer::MetalRenderer;
+use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
+use objc2_metal::{MTLCommandBuffer, MTLCommandBufferStatus};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+fn scene(buffer: &Buffer) -> (Scene, gpui::Size<DevicePixels>) {
+    let (w, h) = (
+        CVPixelBufferGetWidth(&buffer.0),
+        CVPixelBufferGetHeight(&buffer.0),
+    );
+    let bounds = Bounds {
+        origin: Point::default(),
+        size: size(ScaledPixels(w as f32), ScaledPixels(h as f32)),
+    };
+    let mut scene = Scene::default();
+    scene.insert_primitive(PaintSurface {
+        order: 0,
+        bounds,
+        content_mask: ContentMask { bounds },
+        image_buffer: buffer.0.clone(),
+    });
+    scene.finish();
+    (scene, size(DevicePixels(w as i32), DevicePixels(h as i32)))
+}
+
+pub fn run() -> Result<()> {
+    let path = std::env::var_os("MOTE_H264").ok_or("파일 필요")?;
+    let fps = std::env::var("MOTE_FPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|v| matches!(v, 30 | 60))
+        .ok_or("30/60 FPS 필요")?;
+    let seconds = std::env::var("MOTE_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|v| (1..=86400).contains(v))
+        .ok_or("측정 시간 필요")?;
+    let mut gpu = Samples::default();
+    let mut wait = Samples::default();
+    let mut renderer =
+        MetalRenderer::new_headless(Default::default()).map_err(|_| "Metal 초기화 실패")?;
+    let mut player = Player::new(path.into(), fps, FULL, Some(seconds), true);
+    let mut heartbeat = Instant::now();
+    loop {
+        let Some(p) = player.take() else {
+            if player.finished() {
+                break;
+            }
+            thread::sleep(Duration::from_micros(500));
+            continue;
+        };
+        let start = Instant::now();
+        let (scene, extent) = scene(&p.buffer);
+        let cmd = renderer
+            .render_scene(&scene, extent)
+            .map_err(|_| "GPUI 제출 실패")?;
+        let measured = player.submit(&p, start);
+        cmd.waitUntilCompleted();
+        if cmd.status() != MTLCommandBufferStatus::Completed {
+            return Err("GPU 오류");
+        }
+        if measured {
+            player.callbacks += 1;
+            gpu.add(Duration::from_secs_f64(
+                (cmd.GPUEndTime() - cmd.GPUStartTime()).max(0.),
+            ));
+            wait.add(p.ready.elapsed());
+        }
+        if heartbeat.elapsed().as_secs() >= 60 {
+            println!("{}", player.status());
+            heartbeat = Instant::now();
+        }
+    }
+    println!("gpu={} ready_to_finish={}", gpu.summary(), wait.summary());
+    player.report();
+    if player.callbacks == 0 {
+        return Err("GPU 완료 프레임 없음");
+    }
+    Ok(())
+}
