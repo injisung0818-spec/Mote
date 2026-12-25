@@ -154,3 +154,41 @@ pub fn open(
     );
     Ok((encoder, device))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::options::parse;
+
+    #[test]
+    fn missing_runtime_returns_actionable_error() {
+        // 존재하지 않는 테스트 전용 이름만 System32에서 조회한다.
+        let error = unsafe { Driver::load_from("MoteMissingNvencTest_7f65ec7d.dll") }.unwrap_err();
+        assert!(matches!(error, rusty_nvenc::Error::NoDriver { .. }));
+        assert!(driver_error(error).contains("드라이버"));
+    }
+
+    #[test]
+    fn low_delay_h264_configuration() {
+        for size in [(1920, 1080), (2560, 1440)] {
+            for fps in [30, 60] {
+                let settings = parse(
+                    format!("--primary 1 --encode --fps {fps}")
+                        .split_whitespace()
+                        .map(str::to_owned),
+                )
+                .unwrap()
+                .encode
+                .unwrap();
+                for format in [PixelFormat::Bgra8, PixelFormat::Nv12] {
+                    let c = config(&settings, size, format).unwrap();
+                    assert_eq!(c.frame_rate, (fps, 1));
+                    assert_eq!(c.gop_length, Some(fps * 2));
+                    assert_eq!(c.b_frames, Some(0));
+                    assert_eq!(c.effective_output_delay(), 0);
+                    assert!(matches!(c.rate_control,RateControl::Cbr(b) if b.average==12_000_000));
+                }
+            }
+        }
+    }
+}

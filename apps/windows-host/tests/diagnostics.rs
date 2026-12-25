@@ -1,0 +1,125 @@
+use mote_capture::{
+    options::{Options, parse},
+    stream::{EncodedFrame, Output, Pacer, Timing},
+};
+use std::{fs, io, time::Duration};
+
+fn cli(args: &str) -> Result<Options, &'static str> {
+    parse(args.split_whitespace().map(str::to_owned))
+}
+
+#[test]
+fn capture_does_not_enable_encoding_or_saving() {
+    assert!(cli("--primary 30").unwrap().encode.is_none());
+    assert!(cli("--primary 30 --output test.h264").is_err());
+    let c = cli("--primary 60 --encode").unwrap().encode.unwrap();
+    assert!(c.output.is_none() && c.size.is_none() && c.ultra);
+    assert_eq!((c.fps, c.gop, c.kbps, c.preset), (60, 120, 12000, 3));
+}
+
+#[test]
+fn parses_explicit_settings() {
+    let c = cli("--primary 60 --encode --codec h264 --size 1920x1080 --fps 30 --bitrate 9000 --preset p4 --tuning ll --output sample.h264").unwrap().encode.unwrap();
+    assert_eq!(c.size, Some((1920, 1080)));
+    assert_eq!((c.fps, c.gop, c.kbps, c.preset), (30, 60, 9000, 4));
+    assert!(!c.ultra);
+    assert_eq!(c.output.unwrap().to_str(), Some("sample.h264"));
+}
+
+#[test]
+fn rejects_unsafe_or_invalid_settings() {
+    for suffix in [
+        "--fps 0",
+        "--fps 60 --fps 30",
+        "--gop 0",
+        "--bitrate 4294967295",
+        "--size 1x1",
+        "--codec hevc",
+        "--preset p7",
+        "--tuning hq",
+        "--output",
+        "--output x.mp4",
+        "--output ../a.h264",
+        r"--output \\host\dir\a.h264",
+        "--output x:stream.h264",
+    ] {
+        assert!(
+            cli(&format!("--primary 1 --encode {suffix}")).is_err(),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn one_sample_per_slot_without_duplication() {
+    let mut p = Pacer::default();
+    for i in 0..60 {
+        let t = 777 + i * 10_000_000 / 60;
+        assert!(p.accept(t, 60));
+        assert!(!p.accept(t, 60));
+    }
+    assert!(!p.accept(0, 60));
+    assert!(p.accept(50_000_000, 60));
+    let mut p = Pacer::default();
+    assert_eq!(
+        (0..120)
+            .filter(|i| p.accept(i * 10_000_000 / 120, 30))
+            .count(),
+        30
+    );
+}
+
+#[test]
+fn nearest_rank_and_milliseconds() {
+    let mut times = Timing::default();
+    assert!(times.summary().is_none());
+    for i in (1..=100).rev() {
+        times.record(Duration::from_millis(i));
+    }
+    assert_eq!(times.summary(), Some([50.5, 50.0, 95.0, 100.0]));
+}
+
+// NAL 경계와 타입 검사만을 위한 합성 바이트다. 디코딩 가능한 영상은 아니다.
+const FIRST: &[u8] = &[0, 0, 0, 1, 0x67, 42, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 4];
+const NEXT: &[u8] = &[0, 0, 1, 0x41, 9];
+
+fn frame(data: &[u8], pts: u64, keyframe: bool) -> EncodedFrame<'_> {
+    EncodedFrame {
+        data,
+        pts,
+        keyframe,
+    }
+}
+
+#[test]
+fn checks_headers_and_monotonic_pts() {
+    let mut output = Output::open(None).unwrap();
+    for bad in [
+        NEXT,
+        &FIRST[6..],
+        &FIRST[..11],
+        &FIRST[1..13],
+        &[0, 0, 1, 0x80],
+        &[1, 2, 3],
+    ] {
+        assert!(output.push(frame(bad, 1, true)).is_err());
+    }
+    assert!(output.push(frame(FIRST, 1, false)).is_err());
+    output.push(frame(FIRST, 1, true)).unwrap();
+    assert!(output.push(frame(NEXT, 1, false)).is_err());
+    output.push(frame(NEXT, 2, false)).unwrap();
+    assert_eq!((output.frames, output.idrs), (2, 1));
+    output.finish().unwrap();
+}
+
+#[test]
+fn only_writes_explicit_output_and_never_overwrites() {
+    let path = std::env::temp_dir().join(format!("mote-test-{}.h264", std::process::id()));
+    let mut output = Output::open(Some(&path)).unwrap();
+    output.push(frame(FIRST, 1, true)).unwrap();
+    output.finish().unwrap();
+    drop(output);
+    assert!(matches!(Output::open(Some(&path)),Err(e) if e.kind()==io::ErrorKind::AlreadyExists));
+    assert_eq!(fs::read(&path).unwrap(), FIRST);
+    fs::remove_file(path).unwrap();
+}
