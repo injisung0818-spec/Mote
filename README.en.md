@@ -9,7 +9,7 @@
 Mote aims to let you use your own Windows PC from a Mac with low interaction latency.
 This repository contains design notes, development tooling and a [local Windows capture probe](apps/windows-host/README.md).
 The probe is designed to report primary display resolution, pixel format, FPS and frame acquisition time.
-Hardware validation is pending. There is no client or host for remote sessions yet.
+[Windows hardware tests](docs/testing/README.md) confirmed QHD frame reception and Ctrl+C shutdown. There is no client or host for remote sessions yet.
 
 ## Features
 
