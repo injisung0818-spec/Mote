@@ -139,6 +139,7 @@ pub fn parse(data: &[u8]) -> Result<Vec<Unit>> {
     let mut out: Vec<Unit> = Vec::new();
     let mut prefix = vec![];
     let mut last = None;
+    let mut parameters = 0;
     for n in split(data)? {
         let kind = n[0] & 31;
         if !matches!(kind, 1 | 5) {
@@ -171,6 +172,10 @@ pub fn parse(data: &[u8]) -> Result<Vec<Unit>> {
                     return Err("I/P 슬라이스만 지원");
                 }
                 if current.is_none() {
+                    parameters += sps.len() + pps.len();
+                    if parameters > 8 << 20 {
+                        return Err("누적 파라미터 상한 초과");
+                    }
                     current = Some(Arc::new(config(sps, pps)?))
                 }
                 let cfg = current.as_ref().ok_or("파라미터 누락")?;
@@ -241,9 +246,25 @@ mod tests {
         data.extend_from_slice(&[
             0, 0, 1, 101, 0xb8, 1, 2, 0, 0, 1, 101, 0x4e, 1, 2, 0, 0, 1, 65, 0xe0, 1, 2,
         ]);
+        for i in 0..data.len() {
+            let _ = parse(&data[..i]);
+        }
+        for i in 0..data.len() {
+            for j in 0..8 {
+                let mut tmp = data.clone();
+                tmp[i] ^= 1 << j;
+                let _ = parse(&tmp);
+            }
+        }
         let units = parse(&data).unwrap();
         assert_eq!(units.len(), 2);
         assert_eq!(units[0].bytes.len(), 16);
         assert_eq!(units[0].config.size, (1920, 1080));
+        let mut extra = vec![0, 0, 1, 65, 0xe0, 1, 2, 0, 0, 1, 9, 240, 0, 0, 1, 6, 128];
+        extra.extend(data);
+        let with_aud = parse(&extra).unwrap();
+        assert_eq!(with_aud.len(), 2);
+        assert_eq!(with_aud[0].bytes.len(), 28);
+        assert_eq!(&with_aud[0].bytes[..6], &[0, 0, 0, 2, 9, 240]);
     }
 }

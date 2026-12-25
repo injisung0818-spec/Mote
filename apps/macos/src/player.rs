@@ -275,3 +275,64 @@ impl Drop for Player {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decoder::{FULL, VIDEO};
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../local/vt")
+            .join(name)
+    }
+    #[test]
+    #[ignore = "Apple 하드웨어와 로컬 합성 영상 필요"]
+    fn changed_parameters_and_invalid_sample() {
+        let mut data = std::fs::read(fixture("1920-tv.h264")).unwrap();
+        data.extend(std::fs::read(fixture("2560-pc.h264")).unwrap());
+        let mut units = annex::parse(&data).unwrap();
+        assert_eq!(units.len(), 240);
+        assert!(Arc::ptr_eq(&units[0].config, &units[60].config));
+        assert_ne!(units[0].config, units[120].config);
+        for pixel in [FULL, VIDEO] {
+            let mut decoder = None::<Decoder>;
+            let mut count = 0;
+            for (i, u) in units.iter().enumerate() {
+                if decoder.as_ref().is_none_or(|d| d.config != u.config) {
+                    assert!(u.idr);
+                    decoder = Some(Decoder::open(&u.config, pixel).unwrap());
+                    count += 1;
+                }
+                let frame = decoder.as_mut().unwrap().decode(u, i as i64, 60).unwrap();
+                let w = objc2_core_video::CVPixelBufferGetWidth(&frame.0);
+                assert_eq!(w, if i < 120 { 1920 } else { 2560 });
+            }
+            assert_eq!(count, 2);
+        }
+        let mut decoder = Decoder::open(&units[0].config, FULL).unwrap();
+        decoder.decode(&units[0], 0, 60).unwrap();
+        units[1].bytes = vec![0, 0, 0, 50, 65, 0];
+        assert!(decoder.decode(&units[1], 1, 60).is_err());
+        drop(decoder);
+        let mut decoder = Decoder::open(&units[60].config, FULL).unwrap();
+        decoder.decode(&units[60], 60, 60).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Apple 하드웨어와 로컬 합성 영상 필요"]
+    fn bounded_slow_consumer() {
+        let player = Player::new(fixture("1920-tv.h264"), 60, FULL, None, false);
+        let timeout = Instant::now() + Duration::from_secs(10);
+        while !player.shared.lock().unwrap().eof {
+            assert!(Instant::now() < timeout);
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(player.successful());
+        let s = player.shared.lock().unwrap();
+        assert_eq!((s.requests, s.queue_peak, s.skips), (120, 1, 119));
+        drop(s);
+        assert!(player.take().is_some());
+        assert!(player.take().is_none());
+        assert!(player.finished());
+    }
+}
