@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [target.'cfg(windows)'.dependencies]
+rusty_nvenc = "=0.7.1"
 windows = { version = "0.62.2", features = [
     "Foundation",
     "Graphics_Capture",
