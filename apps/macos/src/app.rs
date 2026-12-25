@@ -1,0 +1,297 @@
+use crate::{
+    diagnostics::{Stats, epoch},
+    render::{Frame, Source},
+};
+use gpui::{prelude::*, *};
+use std::time::Instant;
+
+pub fn run() {
+    gpui_platform::application().run(|cx| {
+        let bounds = Bounds::centered(None, size(px(1024.), px(672.)), cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(720.), px(360.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Mote".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Viewer::new(window, cx)),
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+const MODES: [(usize, usize); 4] = [(1920, 30), (1920, 60), (2560, 30), (2560, 60)];
+const TOP: f32 = 56.;
+const FOOT: f32 = 40.;
+fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
+    let width = w.min((h - TOP - FOOT) * 16. / 9.);
+    let height = width * 9. / 16.;
+    let u = (x - (w - width) / 2.) / width;
+    let v = (y - TOP - (h - TOP - FOOT - height) / 2.) / height;
+    ((0.0..=1.).contains(&u) && (0.0..=1.).contains(&v)).then_some((u, v))
+}
+struct Viewer {
+    focus: FocusHandle,
+    mode: usize,
+    image: bool,
+    source: Source,
+    stats: Stats,
+    bench: bool,
+    warm: bool,
+    details: bool,
+    events: [usize; 7],
+    pointer: Option<(f32, f32)>,
+}
+impl Viewer {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.observe_window_activation(window, |this, _, _| {
+            this.events[6] += 1;
+            this.pointer = None
+        })
+        .detach();
+        let image = std::env::var_os("MOTE_IMAGE").is_some();
+        let bench = std::env::var_os("MOTE_BENCH").is_some();
+        Self {
+            focus,
+            mode: 0,
+            image,
+            source: Source::new(1920, image).expect("Core Video 풀 생성 실패"),
+            stats: Stats::new(),
+            bench,
+            warm: bench,
+            details: false,
+            events: [0; 7],
+            pointer: None,
+        }
+    }
+    fn select(&mut self, mode: usize, window: &mut Window) {
+        let source = Source::new(MODES[mode].0, self.image).expect("Core Video 풀 생성 실패");
+        self.source.clear(window);
+        self.source = source;
+        self.mode = mode;
+        self.stats = Stats::new();
+        self.warm = self.bench;
+    }
+    fn update_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (width, fps) = MODES[self.mode];
+        if self.bench && self.warm && self.stats.elapsed() >= 5. {
+            self.warm = false;
+            self.stats = Stats::new();
+            println!(
+                "START {:.3} {width}/{fps} {:?}",
+                epoch(),
+                window.viewport_size()
+            );
+        } else if self.bench && !self.warm && self.stats.elapsed() >= 31. {
+            self.stats.report(width, fps, self.image);
+            if self.mode == 3 {
+                cx.quit();
+                return;
+            }
+            self.select(self.mode + 1, window);
+            return;
+        }
+        let s = &mut self.stats;
+        let slot = (s.elapsed() * fps as f64) as usize;
+        if slot < s.slots {
+            return;
+        }
+        s.slots = slot + 1;
+        let start = Instant::now();
+        if let Err(status) = self.source.generate(slot, window) {
+            s.failures += 1;
+            if s.failures == 1 {
+                eprintln!("프레임 오류 {status}")
+            }
+            return;
+        }
+        s.generated += 1;
+        let duration = start.elapsed().as_secs_f64() * 1000.;
+        s.total += duration;
+        if self.bench && !self.warm {
+            s.samples.push(duration)
+        }
+        let id = s.start;
+        cx.on_next_frame(window, move |this, _, _| {
+            if this.stats.start == id {
+                this.stats.callbacks += 1
+            }
+        });
+        s.submitted += 1;
+    }
+
+    fn button(
+        &self,
+        label: &'static str,
+        selected: bool,
+        action: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(label)
+            .cursor_pointer()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(if selected { 0x365e58 } else { 0x292c31 }))
+            .hover(|s| s.bg(rgb(0x41464d)))
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if action == 4 {
+                    this.details = !this.details
+                } else if !this.bench {
+                    let mode = if action < 2 {
+                        action * 2 + this.mode % 2
+                    } else {
+                        this.mode / 2 * 2 + action - 2
+                    };
+                    this.select(mode, window);
+                }
+                cx.notify();
+            }))
+    }
+}
+
+impl Render for Viewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.request_animation_frame();
+        self.update_video(window, cx);
+        let (w, fps) = MODES[self.mode];
+        let s = &self.stats;
+        let status = format!(
+            "제출  {:.1} FPS      준비  {:.2} ms      누락  {}      {} × {}      {}",
+            s.submitted as f64 / s.elapsed().max(1. / fps as f64),
+            s.mean(),
+            s.slots - s.submitted,
+            w,
+            w * 9 / 16,
+            if self.image {
+                "Image · Metal"
+            } else {
+                "420f · Metal"
+            }
+        );
+        let video = match &self.source.frame {
+            Some(Frame::Video(v)) => surface(v.clone()).size_full().into_any_element(),
+            Some(Frame::Image(i)) => img(i.clone())
+                .object_fit(ObjectFit::Contain)
+                .size_full()
+                .into_any_element(),
+            None => div().child("프레임 대기 중").into_any_element(),
+        };
+        let [down, up, mods, moves, clicks, scroll, focus] = self.events;
+        let pos = self
+            .pointer
+            .map(|(x, y)| format!("{x:.3}, {y:.3}"))
+            .unwrap_or_else(|| "영역 밖".into());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x191b1f))
+            .text_color(rgb(0xeff2f4))
+            .text_size(px(13.))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, _| {
+                this.events[0] += 1;
+                if e.keystroke.modifiers.platform && matches!(e.keystroke.key.as_str(), "w" | "q") {
+                    window.remove_window()
+                }
+            }))
+            .on_key_up(cx.listener(|this, _, _, _| this.events[1] += 1))
+            .on_modifiers_changed(cx.listener(|this, _, _, _| this.events[2] += 1))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, _| {
+                this.events[3] += 1;
+                let size = window.viewport_size();
+                this.pointer = normalize(
+                    size.width.into(),
+                    size.height.into(),
+                    e.position.x.into(),
+                    e.position.y.into(),
+                );
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.events[4] += 1),
+            )
+            .on_scroll(cx.listener(|this, _, _, _| this.events[5] += 1))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(TOP))
+                    .flex_none()
+                    .px_4()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("Mote"),
+                    )
+                    .child(
+                        div()
+                            .ml_3()
+                            .flex_1()
+                            .text_color(rgb(0xa7cec4))
+                            .child(if self.bench {
+                                "측정 중 · 미연결"
+                            } else {
+                                "로컬 테스트 · 미연결"
+                            }),
+                    )
+                    .child(self.button("FHD", w == 1920, 0, cx))
+                    .child(self.button("QHD", w == 2560, 1, cx))
+                    .child(div().w(px(10.)))
+                    .child(self.button("30 FPS", fps == 30, 2, cx))
+                    .child(self.button("60 FPS", fps == 60, 3, cx))
+                    .child(div().w(px(10.)))
+                    .child(self.button("진단", self.details, 4, cx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .bg(rgb(0x090b0c))
+                    .child(video)
+                    .when(self.details, |view| {
+                        view.child(
+                            div()
+                                .absolute()
+                                .top_3()
+                                .left_3()
+                                .rounded_md()
+                                .p_3()
+                                .bg(rgba(0x101216ee))
+                                .child(div().child(format!(
+                                    "키 ↓ {down}  ↑ {up}   보조 {mods}   포커스 {focus}   오류 {}",
+                                    s.failures
+                                )))
+                                .child(div().child(format!(
+                                    "이동 {moves}   클릭 {clicks}   스크롤 {scroll}   위치 {pos}"
+                                ))),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .h(px(FOOT))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px_4()
+                    .text_color(rgb(0xc3ccd2))
+                    .child(status),
+            )
+    }
+}
