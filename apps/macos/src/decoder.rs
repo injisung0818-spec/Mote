@@ -1,0 +1,104 @@
+//! C 브리지는 입력을 호출 중 복사하고 대기 후 소유 참조 한 개를 반환한다.
+use crate::annex::{Config, Result, Unit};
+use objc2_core_foundation::CFRetained;
+use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
+use std::{
+    ffi::c_void,
+    ptr::{self, NonNull},
+    sync::Arc,
+};
+
+unsafe extern "C" {
+    fn mote_open(sps: *const u8, sn: usize, pps: *const u8, pn: usize, pixel: u32) -> *mut c_void;
+    fn mote_close(d: *mut c_void);
+    fn mote_decode(
+        d: *mut c_void,
+        bytes: *const u8,
+        length: usize,
+        index: i64,
+        fps: i32,
+        out: *mut *mut CVPixelBuffer,
+    ) -> i32;
+}
+pub const FULL: u32 = u32::from_be_bytes(*b"420f");
+pub const VIDEO: u32 = u32::from_be_bytes(*b"420v");
+
+pub struct Buffer(pub CFRetained<CVPixelBuffer>);
+// 디코딩과 비동기 대기가 끝난 불변 버퍼만 작업 스레드에서 UI로 이동한다.
+unsafe impl Send for Buffer {}
+pub struct Decoder {
+    handle: NonNull<c_void>,
+    pub config: Arc<Config>,
+    pixel: u32,
+}
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        unsafe { mote_close(self.handle.as_ptr()) }
+    }
+}
+impl Decoder {
+    pub fn open(c: &Arc<Config>, pixel: u32) -> Result<Self> {
+        let raw = unsafe {
+            mote_open(
+                c.sps.as_ptr(),
+                c.sps.len(),
+                c.pps.as_ptr(),
+                c.pps.len(),
+                pixel,
+            )
+        };
+        Ok(Self {
+            handle: NonNull::new(raw).ok_or("하드웨어 세션 생성 실패")?,
+            config: c.clone(),
+            pixel,
+        })
+    }
+    pub fn decode(&mut self, u: &Unit, index: i64, fps: i32) -> Result<Buffer> {
+        let mut ptr = ptr::null_mut();
+        let err = unsafe {
+            mote_decode(
+                self.handle.as_ptr(),
+                u.bytes.as_ptr(),
+                u.bytes.len(),
+                index,
+                fps,
+                &mut ptr,
+            )
+        };
+        if err != 0 {
+            eprintln!("VideoToolbox 오류 {err}");
+            return Err(if err == -2 {
+                "하드웨어 미확인"
+            } else {
+                "디코딩 실패"
+            });
+        }
+        let buffer = unsafe { CFRetained::from_raw(NonNull::new(ptr).ok_or("출력 없음")?) };
+        if CVPixelBufferGetPixelFormatType(&buffer) != self.pixel {
+            return Err("출력 포맷 또는 IOSurface 불일치");
+        }
+        Ok(Buffer(buffer))
+    }
+}
+
+pub fn throughput(path: &std::path::Path, pixel: u32) -> Result<()> {
+    let units = crate::annex::load(path)?;
+    let mut decoder = None::<Decoder>;
+    let start = std::time::Instant::now();
+    for (i, u) in units.iter().enumerate() {
+        if decoder.as_ref().is_none_or(|d| d.config != u.config) {
+            println!("SPS {:?} {}", u.config.size, u.config.vui);
+            decoder = Some(Decoder::open(&u.config, pixel)?)
+        }
+        decoder
+            .as_mut()
+            .ok_or("세션 없음")?
+            .decode(u, i as i64, 60)?;
+    }
+    println!(
+        "AU={} fps={:.2}",
+        units.len(),
+        units.len() as f64 / start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
