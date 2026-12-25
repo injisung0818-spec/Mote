@@ -14,6 +14,9 @@ NVIDIA GeForce RTX 3050에서 NVENC H.264 인코딩과 QHD 파일 저장 및 VLC
 세 경우 모두 입력이 60 FPS 미만이었고 GPU 입력 준비부터 출력 수신까지 평균 5 ms 이하 목표도 달성하지 못했습니다.
 [Windows 실기 테스트](docs/testing/README.md)에서 QHD 프레임 수신과 Ctrl+C 종료를 확인했으며 원격 세션을 실행할 수 있는 클라이언트와 호스트는 아직 없습니다.
 
+[macOS 시제품](apps/macos/README.md)은 GPUI에서 FHD·QHD 합성 프레임과 창 내부 입력을 시험합니다.
+[측정 결과](docs/testing/gpui.md)를 바탕으로 [GPUI 채택을 보류](docs/decisions/0002-gpui.md)했습니다. 실제 영상 디코딩과 원격 연결은 제공하지 않습니다.
+
 ## 주요 기능
 
 다음 원격 기능은 모두 구현할 예정입니다.
@@ -32,7 +35,7 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 
 | 구성 요소 | 사용 또는 도입 예정 기술 |
 | --- | --- |
-| macOS 클라이언트 | Swift, SwiftUI |
+| macOS 클라이언트 | Rust + GPUI 0.3.0 실험, SwiftUI/AppKit 비교 예정 |
 | Windows 호스트 | Rust, Windows Graphics Capture, D3D11 |
 | 영상 | NVIDIA NVENC 기반 H.264 |
 | 전송 | WebRTC |
@@ -63,14 +66,14 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 ## 요구 사항
 
 저장소 검사에는 Git, Python 3.10 이상과 PyYAML이 필요합니다. 주 개발 장비는 MacBook Pro M5입니다.
-향후 클라이언트 개발에는 Xcode가 필요합니다. 진단 도구 빌드에는 Rust가 필요하며 인코딩에는 Windows x64, H.264 NVENC 지원 NVIDIA GPU와 531.61 이상 드라이버가 필요합니다.
+시제품은 Apple Silicon Mac에서 최신 안정 Rust와 Xcode 개발 도구로 `cargo run --locked --release -p mote-client`를 실행합니다. 진단 도구 빌드에는 Rust가 필요하며 인코딩에는 Windows x64, H.264 NVENC 지원 NVIDIA GPU와 531.61 이상 드라이버가 필요합니다.
 캡처 전용 모드는 Windows 10 1903 이상에서 D3D11을 사용하며 NVENC가 필요 없습니다. 최종 제품의 최소 지원 OS 버전은 미정입니다.
 
 ## 개발 로드맵
 
 1. 기기 페어링, 권한, 버전별 세션 규격을 정의합니다.
 2. WGC 프레임 공급과 FPS 제한을 분석하고 GPU 처리 시간을 줄여 FHD·QHD 지속 60 FPS를 목표로 합니다. 30 FPS 설정과 장시간 안정성을 검증하고 자동화 테스트를 확장합니다.
-3. 화면 보기 전용 시제품을 만들고 캡처부터 화면 표시까지의 지연 시간을 측정합니다.
+3. VideoToolbox 출력의 색과 표시 주기를 비교한 뒤 화면 보기 전용 시제품을 만들고 캡처부터 화면 표시까지의 지연 시간을 측정합니다.
 4. 입력 제어 권한을 부여하고 회수하는 기능을 추가한 뒤 연결 중단 시 복구 동작을 검증합니다.
 
 ## 보안

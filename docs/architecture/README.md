@@ -74,3 +74,36 @@ WGC BGRA8 → GPU 복사 → [필요 시 크기·색상 변환] → NVENC H.264
 [RTX 3050 측정 결과](../testing/README.md)에서 QHD BGRA8 입력을 FHD로 축소하거나 QHD로 유지한 두 경로 모두 Bgra8 입력으로 인코딩했습니다.
 NV12 대체 경로는 이번 실행에서 검증하지 않았습니다. 큐 포화 알림 누락은 0건이었지만 입력 평균이 목표 60 FPS보다 낮았고 프레임 선별 단계에서도 제외가 발생했습니다.
 후속 분석에서는 WGC 도착 간격과 선별 결과를 대조하고, GPU 복사·크기 조정, 제출과 출력 대기를 구분해 측정합니다.
+
+## macOS 로컬 영상 실험
+
+[시제품](../../apps/macos/README.md)은 GPUI의 `application().run`에서 창을 열고 포커스를 가진 뷰에 창 내부 이벤트를 연결합니다.
+`request_animation_frame`으로 갱신을 예약합니다. 단조 시계의 경과 시간과 목표 FPS로 현재 프레임 번호를 정하고, 밀린 번호는 건너뜁니다.
+뷰는 최신 프레임 한 장만 보유합니다. 영상 위치는 툴바 56pt와 상태 영역 40pt를 제외하고 16:9로 중앙 정렬합니다.
+포인터에서 영상 원점을 뺀 뒤 표시 폭과 높이로 나눕니다. 여백은 무시하며 활성 창이 바뀌면 좌표를 지웁니다.
+
+### 두 경로의 비용
+
+- A — CPU가 행 단위 밝기 패턴을 4채널 흑백 픽셀로 확장합니다. 완성된 버퍼를 소유권 이동으로
+  `RenderImage`에 넘기고 `img`로 표시합니다. 새 이미지마다 [paint_image](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui/src/window.rs#L5917)가 바이트를 빌리고
+  [Metal 아틀라스](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_atlas.rs#L456)의 `replaceRegion`으로 CPU 메모리에서 텍스처로 한 번 복사합니다.
+  교체 시 `drop_image`로 이전 항목을 제거합니다.
+- B — Metal 호환 IOSurface 속성으로 만든 Core Video 풀에서 420f 버퍼를 얻습니다. 잠근 두 평면에 행 간격을 고려해
+  CPU가 직접 쓰고 잠금을 풉니다. 별도 전체 프레임 CPU 복사는 앱 코드에 없습니다.
+  풀별 할당 임계값은 4장입니다. 획득에 실패하면 해당 시점을 버리고 이전 영상을 유지합니다.
+  해상도 전환 시 이전 풀이 보유하던 처리 중 리소스는 잠시 공존할 수 있습니다.
+- [surface](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui/src/elements/surface.rs)는 보유 참조를 장면에 전달합니다.
+  [Metal 렌더러](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_renderer.rs#L1214)가 자체 장치의 CVMetalTextureCache에서 Y와 CbCr을 R8Unorm과 RG8Unorm으로 매핑합니다.
+  [완료 핸들러](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_renderer.rs#L545)가 실행될 때까지 두 CVMetalTexture를 유지합니다.
+  표시 경로에서 별도 전체 영상 blit은 확인되지 않았습니다. GPU 샘플링과 렌더 타깃 쓰기가 있으며 드라이버 내부 복사와 동기화 비용은 미측정입니다.
+
+### VideoToolbox 연결 가설
+
+향후 H.264를 [VTDecompressionSessionCreate](https://developer.apple.com/documentation/videotoolbox/vtdecompressionsessioncreate%28allocator%3Aformatdescription%3Adecoderspecification%3Aimagebufferattributes%3Aoutputcallback%3Adecompressionsessionout%3A%29)로 만든 세션에서 디코딩하고
+출력 속성으로 IOSurface, Metal 호환성, 420f를 요청합니다. 콜백에서 실제 형식과 색 정보를 확인하고 참조를 유지해 최신 완료 프레임 한 장만 UI에 전달하는 방안을 검토합니다.
+B에서 [CVMetalTextureCacheCreateTextureFromImage](https://developer.apple.com/documentation/corevideo/cvmetaltexturecachecreatetexturefromimage%28_%3A_%3A_%3A_%3A_%3A_%3A_%3A_%3A%29) 이후 경로를 합성 데이터로 시험했습니다.
+
+고정 버전의 surface는 full-range NV12(420f)만 허용합니다. video-range NV12(420v), BGRA 또는 외부 MTLTexture를 그대로 넘길 수 없습니다.
+[프래그먼트 셰이더](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/shaders.metal#L953)는 YCbCr을 고정 행렬로 RGB로 변환합니다.
+BT.709 등 원본 색 정보와의 일치 여부, 디코더 자체 변환 비용과 별도 GPU 변환 시 장치 및 완료 동기화를 검증해야 합니다.
+이번 실험은 디코더와 네트워크를 포함하지 않습니다.
