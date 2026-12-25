@@ -12,3 +12,5 @@ fn main() {
 fn main() {
     eprintln!("이 시제품은 macOS 전용입니다.")
 }
+#[cfg(target_os = "macos")]
+mod annex;
