@@ -114,3 +114,44 @@ pub fn run() -> Result<()> {
     }
     Ok(())
 }
+
+// 고정된 로컬 합성 테스트 경로만 사용한다. 화면 파일이나 렌더 타깃은 저장하지 않는다.
+pub fn colors() -> Result<()> {
+    use crate::decoder::Decoder;
+    let mut renderer =
+        MetalRenderer::new_headless(Default::default()).map_err(|_| "Metal 초기화 실패")?;
+    let mut metal = Metal::new(false)?;
+    for range in ["tv", "pc"] {
+        let units =
+            crate::annex::load(std::path::Path::new(&format!("local/vt/1920-{range}.h264")))?;
+        let u = units.first().ok_or("AU 없음")?;
+        for pixel in [FULL, VIDEO] {
+            let mut decoder = Decoder::open(&u.config, pixel)?;
+            let buffer = decoder.decode(u, 0, 60)?;
+            println!(
+                "bars {range} {} {:?}",
+                if pixel == FULL { "f" } else { "v" },
+                buffer.bars()?
+            );
+            metal.submit(&buffer, true)?;
+            let mut rgb = [[0; 3]; 8];
+            metal.wait(Some(&mut rgb))?;
+            println!("mtk {rgb:?}");
+            if pixel == FULL {
+                let (scene, extent) = scene(&buffer);
+                let image = renderer
+                    .render_scene_to_image(&scene, extent)
+                    .map_err(|_| "GPUI 표본 실패")?;
+                for (i, c) in rgb.iter_mut().enumerate() {
+                    c.copy_from_slice(
+                        &image
+                            .get_pixel((2 * i as u32 + 1) * image.width() / 16, image.height() / 4)
+                            .0[..3],
+                    );
+                }
+                println!("gpui {rgb:?}");
+            }
+        }
+    }
+    Ok(())
+}

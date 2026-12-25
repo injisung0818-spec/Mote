@@ -6,6 +6,13 @@ mod diagnostics;
 mod render;
 #[cfg(target_os = "macos")]
 fn main() {
+    if std::env::var_os("MOTE_BARS").is_some() {
+        if let Err(e) = probe::colors() {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     if let Some(path) = std::env::var_os("MOTE_DECODE") {
         let pixel = if std::env::var_os("MOTE_VIDEO_RANGE").is_some() {
             decoder::VIDEO

@@ -102,3 +102,42 @@ pub fn throughput(path: &std::path::Path, pixel: u32) -> Result<()> {
     );
     Ok(())
 }
+
+// 합성 영상의 색 검사용. 일반 재생 경로에서는 CPU로 평면을 읽지 않는다.
+impl Buffer {
+    pub fn bars(&self) -> Result<[[u8; 3]; 8]> {
+        use objc2_core_video::*;
+        let v = &self.0;
+        let mut output = [[0; 3]; 8];
+        let flags = CVPixelBufferLockFlags::ReadOnly;
+        // 잠금이 유지된 동안에만 두 평면에서 유효한 행·열을 읽는다.
+        unsafe {
+            if CVPixelBufferLockBaseAddress(v, flags) != 0 {
+                return Err("색 표본 잠금 실패");
+            }
+            let result = (|| {
+                for plane in 0..2 {
+                    let base = CVPixelBufferGetBaseAddressOfPlane(v, plane).cast::<u8>();
+                    let stride = CVPixelBufferGetBytesPerRowOfPlane(v, plane);
+                    let w = CVPixelBufferGetWidthOfPlane(v, plane);
+                    let h = CVPixelBufferGetHeightOfPlane(v, plane);
+                    if base.is_null() || w == 0 || h == 0 || stride < w * (plane + 1) {
+                        return Err("잘못된 평면");
+                    }
+                    for (i, color) in output.iter_mut().enumerate() {
+                        let offset = stride * (h / 4) + ((i * 2 + 1) * w / 16) * (plane + 1);
+                        color[plane] = *base.add(offset);
+                        if plane == 1 {
+                            color[2] = *base.add(offset + 1)
+                        }
+                    }
+                }
+                Ok(output)
+            })();
+            if CVPixelBufferUnlockBaseAddress(v, flags) != 0 {
+                return Err("색 표본 잠금 해제 실패");
+            }
+            result
+        }
+    }
+}
