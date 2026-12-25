@@ -14,6 +14,9 @@ With a 60 FPS target, output averaged 46.80 FPS at FHD, 48.50 FPS at QHD and 50.
 Average input was below 60 FPS in all three runs. Mean time from GPU input preparation to output reception exceeded the 5 ms target in each run.
 [Windows hardware tests](docs/testing/README.md) confirmed QHD frame reception and Ctrl+C shutdown. There is no client or host for remote sessions yet.
 
+The [macOS prototype](apps/macos/README.md) tests synthetic FHD and QHD frames and in-window input using GPUI.
+Based on the [measurements](docs/testing/gpui.md), [GPUI adoption is on hold](docs/decisions/0002-gpui.md). The prototype does not decode video or connect remotely.
+
 ## Features
 
 The following remote features are planned.
@@ -32,7 +35,7 @@ input back to the host. See the [session design](docs/architecture/README.md).
 
 | Component | Current or planned technology |
 | --- | --- |
-| macOS client | Swift and SwiftUI |
+| macOS client | Rust + GPUI 0.3.0 experiment, SwiftUI/AppKit comparison planned |
 | Windows host | Rust, Windows Graphics Capture, D3D11 |
 | Video | H.264 via NVIDIA NVENC |
 | Transport | WebRTC |
@@ -63,13 +66,13 @@ Open an issue before starting any work.
 ## Requirements
 
 Repository checks use Git, Python 3.10+ and PyYAML. The primary development machine
-is a MacBook Pro M5. Future client work will require Xcode. Building the probe requires Rust. Encoding requires Windows x64, an NVIDIA GPU with H.264 NVENC support and driver 531.61 or newer. Capture-only mode uses D3D11 on Windows 10 1903 or later and does not require NVENC. Minimum OS versions for the final product are undecided.
+is a MacBook Pro M5. On Apple Silicon with stable Rust and Xcode developer tools, run `cargo run --locked --release -p mote-client`. Building the probe requires Rust. Encoding requires Windows x64, an NVIDIA GPU with H.264 NVENC support and driver 531.61 or newer. Capture-only mode uses D3D11 on Windows 10 1903 or later and does not require NVENC. Minimum OS versions for the final product are undecided.
 
 ## Roadmap
 
 1. Define pairing, permissions and a versioned session contract.
 2. Analyze WGC delivery and FPS limiting, then reduce GPU processing time to target sustained 60 FPS at FHD and QHD. Validate 30 FPS mode and long-run stability, and expand automated tests.
-3. Prototype view-only video and measure capture-to-display latency.
+3. Compare color reproduction and presentation cadence with VideoToolbox output, then prototype view-only video and measure capture-to-display latency.
 4. Add revocable input control and test disconnect recovery.
 
 ## Security
