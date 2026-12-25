@@ -15,7 +15,9 @@ pub struct Pacer {
 impl Pacer {
     pub fn accept(&mut self, pts: u64, fps: u32) -> bool {
         let first = *self.origin.get_or_insert(pts);
-        let slot = u128::from(pts.saturating_sub(first)) * u128::from(fps) / 10_000_000;
+        // 60 Hz 한 주기는 100 ns 정수로 표현되지 않으므로 가장 가까운 구간을 택한다.
+        let slot =
+            (u128::from(pts.saturating_sub(first)) * u128::from(fps) + 5_000_000) / 10_000_000;
         if self.last.is_some_and(|last| slot <= u128::from(last)) {
             return false;
         }

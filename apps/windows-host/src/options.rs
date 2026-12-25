@@ -78,7 +78,12 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
             }
             ("--tuning", "ll") => config.ultra = false,
             ("--tuning", "ull") => config.ultra = true,
-            ("--output", path) if path.ends_with(".h264") && !path.starts_with("--") => {
+            ("--output", path)
+                if path.ends_with(".h264")
+                    && !path.starts_with("--")
+                    && !path.contains(['/', '\\', ':'])
+                    && path.len() > 5 =>
+            {
                 config.output = Some(PathBuf::from(path));
             }
             _ => return Err("지원하지 않는 옵션 또는 값입니다."),
