@@ -3,7 +3,8 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    # PR 생성 전에 NVENC 실기 테스트용 Windows 파일을 제공한다.
+    branches: [main, 'feature/*-nvenc-h264']
 
 permissions:
   contents: read
@@ -33,12 +34,18 @@ jobs:
       - run: cargo test --locked --workspace
       - name: Windows 캡처 진단 도구 빌드
         if: runner.os == 'Windows'
-        run: cargo build --locked --release -p mote-capture
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p mote-capture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Recurse apps/windows-host/third-party target/release/third-party
       - name: Windows 테스트 실행 파일 보관
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: mote-capture-windows-x64
-          path: target/release/mote-capture.exe
+          path: |
+            target/release/mote-capture.exe
+            target/release/third-party/
           if-no-files-found: error
           retention-days: 14
