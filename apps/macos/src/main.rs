@@ -18,6 +18,9 @@ mod render;
 #[cfg(target_os = "macos")]
 fn run() -> annex::Result<()> {
     use std::env::{var, var_os};
+    if let Some(path) = var_os("MOTE_COMPARE") {
+        return probe::compare(std::path::Path::new(&path));
+    }
     if var_os("MOTE_BARS").is_some() {
         return probe::colors();
     }

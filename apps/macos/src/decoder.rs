@@ -115,12 +115,18 @@ pub fn throughput(path: &std::path::Path, pixel: u32) -> Result<()> {
     Ok(())
 }
 
-// 합성 영상의 색 검사용. 일반 재생 경로에서는 CPU로 평면을 읽지 않는다.
+// 색 검사용. 일반 재생 경로에서는 CPU로 평면을 읽지 않는다.
 impl Buffer {
     pub fn bars(&self) -> Result<[[u8; 3]; 8]> {
+        Ok(self.samples(false)?.map(|p| p.map(|v| v as u8)))
+    }
+    pub fn interpolated(&self) -> Result<[[f64; 3]; 8]> {
+        self.samples(true)
+    }
+    fn samples(&self, linear: bool) -> Result<[[f64; 3]; 8]> {
         use objc2_core_video::*;
         let v = &self.0;
-        let mut output = [[0; 3]; 8];
+        let mut output = [[0.; 3]; 8];
         let flags = CVPixelBufferLockFlags::ReadOnly;
         // 잠금이 유지된 동안에만 두 평면에서 유효한 행·열을 읽는다.
         unsafe {
@@ -138,9 +144,19 @@ impl Buffer {
                     }
                     for (i, color) in output.iter_mut().enumerate() {
                         let offset = stride * (h / 4) + ((i * 2 + 1) * w / 16) * (plane + 1);
-                        color[plane] = *base.add(offset);
-                        if plane == 1 {
-                            color[2] = *base.add(offset + 1)
+                        for channel in 0..=plane {
+                            let addr = offset + channel;
+                            let read = |index| f64::from(*base.add(index));
+                            // 짝수 좌표의 색차 샘플 중심은 현재 텍셀에서 왼쪽 및 위로 각각 1/4만큼 떨어진다.
+                            color[plane + channel] = if linear && plane == 1 && w >= 16 && h >= 4 {
+                                (9. * read(addr)
+                                    + 3. * read(addr - 2)
+                                    + 3. * read(addr - stride)
+                                    + read(addr - stride - 2))
+                                    / 16.
+                            } else {
+                                read(addr)
+                            };
                         }
                     }
                 }

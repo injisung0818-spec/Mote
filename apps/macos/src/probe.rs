@@ -155,3 +155,64 @@ pub fn colors() -> Result<()> {
     }
     Ok(())
 }
+
+// 개인 파일의 픽셀과 파일명은 출력하지 않고 렌더러별 오차 누계만 남긴다.
+pub fn compare(path: &std::path::Path) -> Result<()> {
+    use crate::decoder::Decoder;
+    let units = crate::annex::load(path)?;
+    let mut renderer =
+        MetalRenderer::new_headless(Default::default()).map_err(|_| "Metal 초기화 실패")?;
+    let mut metal = Metal::new(false)?;
+    let mut decoder = None::<Decoder>;
+    let mut count = 0;
+    let mut sums = [0u64; 2];
+    let mut peaks = [0u8; 2];
+    for (i, u) in units.iter().enumerate() {
+        if decoder.as_ref().is_none_or(|d| d.config != u.config) {
+            decoder = Some(Decoder::open(&u.config, FULL)?);
+        }
+        let buffer = decoder
+            .as_mut()
+            .ok_or("세션 없음")?
+            .decode(u, i as i64, 60)?;
+        if i % 60 != 0 {
+            continue;
+        }
+        let (w, h) = u.config.size;
+        if w % 32 != 0 || h % 8 != 0 {
+            return Err("색차 표본 좌표 정렬 필요");
+        }
+        let (scene, extent) = scene(&buffer);
+        let image = renderer
+            .render_scene_to_image(&scene, extent)
+            .map_err(|_| "GPUI 표본 실패")?;
+        metal.submit(&buffer, true)?;
+        let mut rgb = [[0; 3]; 8];
+        metal.wait(Some(&mut rgb))?;
+        for (n, [y, u, v]) in buffer.interpolated()?.into_iter().enumerate() {
+            let (u, v) = (u - 128., v - 128.);
+            let expected = [
+                y + 1.5748 * v,
+                y - 0.187324 * u - 0.468124 * v,
+                y + 1.8556 * u,
+            ];
+            let gpui = image.get_pixel((2 * n as u32 + 1) * w / 16, h / 4);
+            for (j, reference) in expected.into_iter().enumerate() {
+                for (k, value) in [gpui.0[j], rgb[n][j]].into_iter().enumerate() {
+                    let error = value.abs_diff(reference.round().clamp(0., 255.) as u8);
+                    sums[k] += u64::from(error);
+                    peaks[k] = peaks[k].max(error);
+                }
+                count += 1;
+            }
+        }
+    }
+    println!(
+        "channels={count} gpui={:.3}/{} mtk={:.3}/{}",
+        sums[0] as f64 / count as f64,
+        peaks[0],
+        sums[1] as f64 / count as f64,
+        peaks[1]
+    );
+    Ok(())
+}
