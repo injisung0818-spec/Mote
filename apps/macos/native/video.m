@@ -1,6 +1,6 @@
-#import <VideoToolbox/VideoToolbox.h>
 #import <AppKit/AppKit.h>
 #import <MetalKit/MetalKit.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 typedef struct {
     VTDecompressionSessionRef session;
@@ -14,12 +14,13 @@ typedef struct {
 // 요청은 한 번에 하나이며 비동기 완료를 기다린 후에만 호출자가 결과를 읽는다.
 static void decoded(void *context, void *source, OSStatus status, VTDecodeInfoFlags flags,
                     CVImageBufferRef image, CMTime pts, CMTime duration) {
-    Decoder *d=context;
-    (void)source; (void)duration;
-    d->status=status;
+    Decoder *d = context;
+    (void)source;
+    (void)duration;
+    d->status = status;
     if (!status && image && !(flags & kVTDecodeInfo_FrameDropped)) {
-        d->output=CVPixelBufferRetain(image);
-        d->pts=pts;
+        d->output = CVPixelBufferRetain(image);
+        d->pts = pts;
     }
 }
 
@@ -29,72 +30,107 @@ void mote_close(Decoder *d) {
         VTDecompressionSessionInvalidate(d->session);
         CFRelease(d->session);
     }
-    if (d->format) CFRelease(d->format);
-    if (d->output) CVPixelBufferRelease(d->output);
+    if (d->format)
+        CFRelease(d->format);
+    if (d->output)
+        CVPixelBufferRelease(d->output);
     free(d);
 }
 
-Decoder *mote_open(const uint8_t *sps,size_t sn,const uint8_t *pps,size_t pn,uint32_t pixel) {
+Decoder *mote_open(const uint8_t *sps, size_t sn, const uint8_t *pps, size_t pn, uint32_t pixel) {
     @autoreleasepool {
-        Decoder *d=calloc(1,sizeof(*d));
-        if (!d) return NULL;
-        const uint8_t *sets[]={sps,pps};
-        size_t lengths[]={sn,pn};
-        OSStatus status=CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL,2,sets,lengths,4,&d->format);
-        NSDictionary *spec=@{(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder:@YES};
-        NSDictionary *attrs=@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(pixel),
-                               (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey:@YES,
-                               (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey:@{}};
-        VTDecompressionOutputCallbackRecord cb={decoded,d};
-        if (!status) status=VTDecompressionSessionCreate(NULL,d->format,(__bridge CFDictionaryRef)spec,
-                                                        (__bridge CFDictionaryRef)attrs,&cb,&d->session);
-        if (status) {mote_close(d);return NULL;}
+        Decoder *d = calloc(1, sizeof(*d));
+        if (!d)
+            return NULL;
+        const uint8_t *sets[] = {sps, pps};
+        size_t lengths[] = {sn, pn};
+        OSStatus status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
+            NULL, 2, sets, lengths, 4, &d->format);
+        NSDictionary *spec = @{
+            (__bridge NSString *)
+            kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES
+        };
+        NSDictionary *attrs = @{
+            (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(pixel),
+            (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey : @YES,
+            (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{}
+        };
+        VTDecompressionOutputCallbackRecord cb = {decoded, d};
+        if (!status)
+            status =
+                VTDecompressionSessionCreate(NULL, d->format, (__bridge CFDictionaryRef)spec,
+                                             (__bridge CFDictionaryRef)attrs, &cb, &d->session);
+        if (status) {
+            mote_close(d);
+            return NULL;
+        }
         return d;
     }
 }
 
 static void describe(CVPixelBufferRef buffer) {
-    CFStringRef keys[]={kCVImageBufferYCbCrMatrixKey,kCVImageBufferColorPrimariesKey,kCVImageBufferTransferFunctionKey};
-    printf("pixel=%08x iosurface=%d size=%zux%zu",CVPixelBufferGetPixelFormatType(buffer),
-           CVPixelBufferGetIOSurface(buffer)!=NULL,CVPixelBufferGetWidth(buffer),CVPixelBufferGetHeight(buffer));
-    for (int i=0;i<3;i++) {
-        CFTypeRef value=CVBufferCopyAttachment(buffer,keys[i],NULL);
+    CFStringRef keys[] = {kCVImageBufferYCbCrMatrixKey, kCVImageBufferColorPrimariesKey,
+                          kCVImageBufferTransferFunctionKey};
+    printf("pixel=%08x iosurface=%d size=%zux%zu", CVPixelBufferGetPixelFormatType(buffer),
+           CVPixelBufferGetIOSurface(buffer) != NULL, CVPixelBufferGetWidth(buffer),
+           CVPixelBufferGetHeight(buffer));
+    for (int i = 0; i < 3; i++) {
+        CFTypeRef value = CVBufferCopyAttachment(buffer, keys[i], NULL);
         // 임의 메타데이터는 로그에 출력하지 않는다.
-        printf(" %s=%s",((const char *[]){"matrix","primaries","transfer"})[i],
-               !value?"missing":CFEqual(value,kCVImageBufferYCbCrMatrix_ITU_R_709_2)?"709":"other");
-        if(value)CFRelease(value);
+        printf(" %s=%s", ((const char *[]){"matrix", "primaries", "transfer"})[i],
+               !value                                                  ? "missing"
+               : CFEqual(value, kCVImageBufferYCbCrMatrix_ITU_R_709_2) ? "709"
+                                                                       : "other");
+        if (value)
+            CFRelease(value);
     }
     puts(" hw=1");
 }
 
-int mote_decode(Decoder *d,const uint8_t *bytes,size_t length,int64_t index,int fps,CVPixelBufferRef *out) {
+int mote_decode(Decoder *d, const uint8_t *bytes, size_t length, int64_t index, int fps,
+                CVPixelBufferRef *out) {
     @autoreleasepool {
-        CMBlockBufferRef block=NULL;
-        CMSampleBufferRef sample=NULL;
-        CMSampleTimingInfo time={CMTimeMake(1,fps),CMTimeMake(index,fps),kCMTimeInvalid};
-        OSStatus status=CMBlockBufferCreateWithMemoryBlock(NULL,NULL,length,kCFAllocatorDefault,NULL,0,length,0,&block);
-        if (!status) status=CMBlockBufferReplaceDataBytes(bytes,block,0,length);
-        if (!status) status=CMSampleBufferCreateReady(NULL,block,d->format,1,1,&time,1,&length,&sample);
+        CMBlockBufferRef block = NULL;
+        CMSampleBufferRef sample = NULL;
+        CMSampleTimingInfo time = {CMTimeMake(1, fps), CMTimeMake(index, fps), kCMTimeInvalid};
+        OSStatus status = CMBlockBufferCreateWithMemoryBlock(
+            NULL, NULL, length, kCFAllocatorDefault, NULL, 0, length, 0, &block);
+        if (!status)
+            status = CMBlockBufferReplaceDataBytes(bytes, block, 0, length);
+        if (!status)
+            status =
+                CMSampleBufferCreateReady(NULL, block, d->format, 1, 1, &time, 1, &length, &sample);
         if (!status) {
-            d->status=0;
-            status=VTDecompressionSessionDecodeFrame(d->session,sample,kVTDecodeFrame_EnableAsynchronousDecompression,NULL,NULL);
-            OSStatus wait=VTDecompressionSessionWaitForAsynchronousFrames(d->session);
-            if (!status) status=wait?wait:d->status;
+            d->status = 0;
+            status = VTDecompressionSessionDecodeFrame(
+                d->session, sample, kVTDecodeFrame_EnableAsynchronousDecompression, NULL, NULL);
+            OSStatus wait = VTDecompressionSessionWaitForAsynchronousFrames(d->session);
+            if (!status)
+                status = wait ? wait : d->status;
         }
-        if(sample)CFRelease(sample);
-        if(block)CFRelease(block);
-        if(status)return status;
-        if(!d->output || !CVPixelBufferGetIOSurface(d->output) || CMTimeCompare(time.presentationTimeStamp,d->pts)!=0)return -1;
-        if(!d->verified){
-            CFTypeRef hw=NULL;
-            status=VTSessionCopyProperty(d->session,kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,NULL,&hw);
-            d->verified=!status && hw && CFEqual(hw,kCFBooleanTrue);
-            if(hw) CFRelease(hw);
-            if(!d->verified)return -2;
+        if (sample)
+            CFRelease(sample);
+        if (block)
+            CFRelease(block);
+        if (status)
+            return status;
+        if (!d->output || !CVPixelBufferGetIOSurface(d->output) ||
+            CMTimeCompare(time.presentationTimeStamp, d->pts) != 0)
+            return -1;
+        if (!d->verified) {
+            CFTypeRef hw = NULL;
+            status = VTSessionCopyProperty(
+                d->session, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, NULL,
+                &hw);
+            d->verified = !status && hw && CFEqual(hw, kCFBooleanTrue);
+            if (hw)
+                CFRelease(hw);
+            if (!d->verified)
+                return -2;
             describe(d->output);
         }
-        *out=d->output;
-        d->output=NULL;
+        *out = d->output;
+        d->output = NULL;
         return 0;
     }
 }

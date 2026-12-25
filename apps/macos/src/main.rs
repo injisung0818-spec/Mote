@@ -18,7 +18,10 @@ fn main() {
         }
         return;
     }
-    if std::env::var("MOTE_RENDERER").as_deref() == Ok("gpui-metal") {
+    if matches!(
+        std::env::var("MOTE_RENDERER").as_deref(),
+        Ok("gpui-metal" | "mtk-metal" | "mtk")
+    ) {
         if let Err(e) = probe::run() {
             eprintln!("{e}");
             std::process::exit(1)
@@ -41,3 +44,6 @@ mod player;
 
 #[cfg(target_os = "macos")]
 mod probe;
+
+#[cfg(target_os = "macos")]
+mod metal;

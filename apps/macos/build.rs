@@ -4,6 +4,7 @@ fn main() {
         println!("cargo:rerun-if-changed=native");
         cc::Build::new()
             .file("native/video.m")
+            .file("native/metal.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mote_video");

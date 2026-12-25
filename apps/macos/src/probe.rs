@@ -4,6 +4,7 @@ use crate::{
     decoder::{Buffer, FULL},
     player::{Player, Samples},
 };
+use crate::{decoder::VIDEO, metal::Metal};
 use gpui::{Bounds, ContentMask, DevicePixels, PaintSurface, Point, ScaledPixels, Scene, size};
 use gpui_platform_apple::metal_renderer::MetalRenderer;
 use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
@@ -47,11 +48,31 @@ pub fn run() -> Result<()> {
         .ok_or("측정 시간 필요")?;
     let mut gpu = Samples::default();
     let mut wait = Samples::default();
-    let mut renderer =
-        MetalRenderer::new_headless(Default::default()).map_err(|_| "Metal 초기화 실패")?;
-    let mut player = Player::new(path.into(), fps, FULL, Some(seconds), true);
+    let mode = std::env::var("MOTE_RENDERER").map_err(|_| "경로 누락")?;
+    let mut metal = if mode == "gpui-metal" {
+        None
+    } else {
+        Some(Metal::new(mode == "mtk")?)
+    };
+    let mut renderer = if metal.is_none() {
+        Some(MetalRenderer::new_headless(Default::default()).map_err(|_| "Metal 초기화 실패")?)
+    } else {
+        None
+    };
+    let pixel = if std::env::var_os("MOTE_VIDEO_RANGE").is_some() {
+        if metal.is_none() {
+            return Err("GPUI는 420f만 지원");
+        }
+        VIDEO
+    } else {
+        FULL
+    };
+    let mut player = Player::new(path.into(), fps, pixel, Some(seconds), true);
     let mut heartbeat = Instant::now();
     loop {
+        if metal.as_ref().is_some_and(|v| !v.events()) {
+            return Err("창 닫힘");
+        }
         let Some(p) = player.take() else {
             if player.finished() {
                 break;
@@ -60,20 +81,25 @@ pub fn run() -> Result<()> {
             continue;
         };
         let start = Instant::now();
-        let (scene, extent) = scene(&p.buffer);
-        let cmd = renderer
-            .render_scene(&scene, extent)
-            .map_err(|_| "GPUI 제출 실패")?;
-        let measured = player.submit(&p, start);
-        cmd.waitUntilCompleted();
-        if cmd.status() != MTLCommandBufferStatus::Completed {
-            return Err("GPU 오류");
-        }
+        let (measured, elapsed) = if let Some(renderer) = renderer.as_mut() {
+            let (scene, extent) = scene(&p.buffer);
+            let cmd = renderer
+                .render_scene(&scene, extent)
+                .map_err(|_| "GPUI 제출 실패")?;
+            let measured = player.submit(&p, start);
+            cmd.waitUntilCompleted();
+            if cmd.status() != MTLCommandBufferStatus::Completed {
+                return Err("GPU 오류");
+            }
+            (measured, cmd.GPUEndTime() - cmd.GPUStartTime())
+        } else {
+            let m = metal.as_mut().ok_or("MTK 없음")?;
+            m.submit(&p.buffer, false)?;
+            (player.submit(&p, start), m.wait(None)?)
+        };
         if measured {
             player.callbacks += 1;
-            gpu.add(Duration::from_secs_f64(
-                (cmd.GPUEndTime() - cmd.GPUStartTime()).max(0.),
-            ));
+            gpu.add(Duration::try_from_secs_f64(elapsed).map_err(|_| "GPU 시간 오류")?);
             wait.add(p.ready.elapsed());
         }
         if heartbeat.elapsed().as_secs() >= 60 {
