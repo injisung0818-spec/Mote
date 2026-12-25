@@ -49,7 +49,8 @@ cargo build --locked --release -p mote-capture
 ## NVENC 개발 환경
 
 Windows x64 빌드는 Cargo.lock에 고정한 `rusty_nvenc` 0.7.1을 사용합니다. 빌드에 NVIDIA SDK 설치나 GPU가 필요하지 않습니다.
-실행 시에만 NVIDIA 어댑터와 API 12.1 호환 드라이버를 확인합니다. 다른 운영체제에서는 공통 설정과 비트스트림 테스트만 가능합니다.
+인코딩 실행 시에만 NVIDIA 어댑터와 API 12.1 호환 드라이버를 확인합니다.
+실기 장비에서 프로그램이 인식한 GPU는 NVIDIA GeForce RTX 3050입니다. 사용한 NVENC API는 12.1이고 드라이버의 지원 상한은 13.0이었습니다. 재측정 시 두 값을 구분해 기록하세요. 다른 운영체제에서는 공통 설정과 비트스트림 테스트만 가능합니다.
 
 PR 전 실기 테스트를 위해 `feature/*-nvenc-h264` 푸시도 기존 두 플랫폼 검사를 실행합니다.
 Windows CI는 드라이버 부재 오류를 별도 이름의 존재하지 않는 DLL로 검증하고, H.264 설정 조합을 검사합니다.

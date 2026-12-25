@@ -22,7 +22,9 @@ $LASTEXITCODE
 ## NVENC 진단
 
 Windows x64와 H.264 NVENC 지원 NVIDIA GPU, Windows 드라이버 531.61 이상이 필요합니다.
-현재 대상으로 삼은 RTX 3060에서의 인코딩 검증은 남아 있습니다. 16:9 SDR 화면을 사용하세요.
+16:9 SDR 화면을 사용하세요. NVIDIA GeForce RTX 3050에서 기존 WGC 캡처와 FHD·QHD 인코딩, QHD 파일 저장 및 VLC 재생을 확인했습니다.
+[실기 측정](../../docs/testing/README.md)에서 지속 60 FPS와 평균 처리 시간 5 ms 이하 목표에는 도달하지 못했습니다.
+아래 예제로 저장한 원시 H.264 파일은 VLC에서 Ctrl+O로 열 수 있습니다.
 
 ```powershell
 .\mote-capture.exe --primary 60 --encode
