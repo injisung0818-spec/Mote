@@ -186,3 +186,27 @@ fn pattern(row: &mut [u8], y: usize, h: usize, tick: usize) {
     row[wave..wave + 6].fill(255);
     row[x..(x + 5).min(w)].fill(255);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_scan_wraps_at_both_widths() {
+        for w in [1920, 2560] {
+            let mut row = vec![0; w];
+            pattern(&mut row, 1, w * 9 / 16, 0);
+            let initial = row.clone();
+            pattern(&mut row, 1, w * 9 / 16, w.div_ceil(9));
+            assert_ne!(row, initial);
+        }
+    }
+
+    #[test]
+    fn creates_supported_pools_only() {
+        for width in [1920, 2560] {
+            assert!(Source::new(width, false).is_ok())
+        }
+        assert!(Source::new(1, false).is_err());
+    }
+}

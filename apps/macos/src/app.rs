@@ -295,3 +295,40 @@ impl Render for Viewer {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Bounds, DevicePixels, FOOT, MODES, ObjectFit, TOP, normalize, point, px, size};
+
+    #[test]
+    fn pointer_matches_gpui_contain_after_resize() {
+        for (w, h) in [(1024., 673.), (800., 900.), (1200., 420.)] {
+            let bounds = Bounds {
+                origin: point(px(0.), px(TOP)),
+                size: size(px(w), px(h - TOP - FOOT)),
+            };
+            for (width, _) in MODES {
+                let rect = ObjectFit::Contain.get_bounds(
+                    bounds,
+                    size(
+                        DevicePixels(width as i32),
+                        DevicePixels((width * 9 / 16) as i32),
+                    ),
+                );
+                for (u, v) in [(0., 0.), (0.5, 0.5), (0.75, 0.25), (1., 1.)] {
+                    let p = rect.origin + point(rect.size.width * u, rect.size.height * v);
+                    let (x, y) = normalize(w, h, p.x.into(), p.y.into()).unwrap();
+                    assert!((x - u).abs() < 0.0001 && (y - v).abs() < 0.0001);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn excludes_bars_and_controls() {
+        assert_eq!(normalize(800., 900., 400., 100.), None);
+        assert_eq!(normalize(1200., 420., 5., 200.), None);
+        assert_eq!(normalize(1024., 672., 500., 20.), None);
+        assert_eq!(normalize(1024., 672., 500., 660.), None);
+    }
+}
