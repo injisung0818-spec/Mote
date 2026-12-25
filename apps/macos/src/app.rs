@@ -8,9 +8,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Instant};
 
-// 프로세스당 자동 측정 창 하나만 열고 정상적으로 집계한 경우에만 성공한다.
-static COMPLETED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn run() -> crate::annex::Result<()> {
+pub fn run() {
     gpui_platform::application().run(|cx| {
         let bounds = Bounds::centered(None, size(px(1024.), px(672.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -29,13 +27,6 @@ pub fn run() -> crate::annex::Result<()> {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
-    if std::env::var_os("MOTE_H264").is_some()
-        && std::env::var_os("MOTE_SECONDS").is_some()
-        && !COMPLETED.load(Ordering::Acquire)
-    {
-        return Err("GPUI 측정 미완료");
-    }
-    Ok(())
 }
 
 const MODES: [(usize, usize); 4] = [(1920, 30), (1920, 60), (2560, 30), (2560, 60)];
@@ -110,12 +101,14 @@ impl Viewer {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(seconds + 8))
                     .await;
-                let _ = this.update_in(cx, |this, _, cx| {
+                let _ = this.update_in(cx, |this, _, _| {
                     if let Some(p) = this.player.as_mut() {
                         eprintln!("표시 갱신 중단 또는 시간 초과 · 측정 제외");
                         p.report();
                     }
-                    cx.quit();
+                    // NSApp의 일반 종료가 자동 측정 실패를 성공 코드로 바꾸기 전에 세션을 정리한다.
+                    this.player = None;
+                    std::process::exit(1);
                 });
             })
             .detach()
@@ -316,10 +309,11 @@ impl Render for Viewer {
                 }
             } else if player.finished() && player.seconds.is_some() {
                 player.report();
-                COMPLETED.store(
-                    player.successful() && player.callbacks > 0,
-                    Ordering::Release,
-                );
+                let ok = player.successful() && player.callbacks > 0;
+                self.player = None;
+                if !ok {
+                    std::process::exit(1)
+                }
                 cx.quit();
             }
         } else if self.path.is_none() {

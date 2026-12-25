@@ -47,7 +47,8 @@ fn run() -> annex::Result<()> {
             return Err("측정 시간 오류");
         }
     }
-    app::run()
+    app::run();
+    Ok(())
 }
 #[cfg(target_os = "macos")]
 fn main() {
