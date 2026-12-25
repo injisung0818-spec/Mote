@@ -28,6 +28,9 @@ pub struct Unit {
 }
 
 pub fn load(path: &Path) -> Result<Vec<Unit>> {
+    if !path.is_file() {
+        return Err("일반 파일을 선택하세요");
+    }
     let f = File::open(path).map_err(|_| "파일 열기 실패")?;
     if !f
         .metadata()
@@ -39,7 +42,8 @@ pub fn load(path: &Path) -> Result<Vec<Unit>> {
     f.take(LIMIT as u64 + 1)
         .read_to_end(&mut data)
         .map_err(|_| "읽기 실패")?;
-    parse(&data)
+    // 외부 RBSP 판독기가 손상된 헤더에서 예외를 내더라도 재생 작업을 오류로 끝낸다.
+    std::panic::catch_unwind(|| parse(&data)).map_err(|_| "손상된 스트림")?
 }
 
 fn config(sps: &[u8], pps: &[u8]) -> Result<Config> {
@@ -56,6 +60,9 @@ fn config(sps: &[u8], pps: &[u8]) -> Result<Config> {
         return Err("영상 규격 초과");
     }
     let size = s.pixel_dimensions().map_err(|_| "크기 오류")?;
+    if size.0 == 0 || size.1 == 0 || size.0 % 2 != 0 || size.1 % 2 != 0 {
+        return Err("NV12 크기 오류");
+    }
     let vui = format!(
         "{:?} {:?}",
         s.vui_parameters

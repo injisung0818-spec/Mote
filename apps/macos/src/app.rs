@@ -8,7 +8,9 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Instant};
 
-pub fn run() {
+// 프로세스당 자동 측정 창 하나만 열고 정상적으로 집계한 경우에만 성공한다.
+static COMPLETED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn run() -> crate::annex::Result<()> {
     gpui_platform::application().run(|cx| {
         let bounds = Bounds::centered(None, size(px(1024.), px(672.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -27,6 +29,13 @@ pub fn run() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    if std::env::var_os("MOTE_H264").is_some()
+        && std::env::var_os("MOTE_SECONDS").is_some()
+        && !COMPLETED.load(Ordering::Acquire)
+    {
+        return Err("GPUI 측정 미완료");
+    }
+    Ok(())
 }
 
 const MODES: [(usize, usize); 4] = [(1920, 30), (1920, 60), (2560, 30), (2560, 60)];
@@ -95,6 +104,22 @@ impl Viewer {
                 true,
             )
         });
+        // 화면 잠금으로 표시 콜백이 중단되어도 시간 제한이 있는 검사는 종료한다.
+        if let Some(seconds) = player.as_ref().and_then(|p| p.seconds) {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(seconds + 8))
+                    .await;
+                let _ = this.update_in(cx, |this, _, cx| {
+                    if let Some(p) = this.player.as_mut() {
+                        eprintln!("표시 갱신 중단 또는 시간 초과 · 측정 제외");
+                        p.report();
+                    }
+                    cx.quit();
+                });
+            })
+            .detach()
+        }
         let path = player.as_ref().map(|p| p.path.clone());
         let mode = usize::from(player.as_ref().is_some_and(|p| p.fps == 60));
         Self {
@@ -291,6 +316,10 @@ impl Render for Viewer {
                 }
             } else if player.finished() && player.seconds.is_some() {
                 player.report();
+                COMPLETED.store(
+                    player.successful() && player.callbacks > 0,
+                    Ordering::Release,
+                );
                 cx.quit();
             }
         } else if self.path.is_none() {

@@ -71,6 +71,9 @@ Decoder *mote_open(const uint8_t *sps, size_t sn, const uint8_t *pps, size_t pn,
 static void describe(CVPixelBufferRef buffer) {
     CFStringRef keys[] = {kCVImageBufferYCbCrMatrixKey, kCVImageBufferColorPrimariesKey,
                           kCVImageBufferTransferFunctionKey};
+    CFStringRef expected[] = {kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                              kCVImageBufferColorPrimaries_ITU_R_709_2,
+                              kCVImageBufferTransferFunction_ITU_R_709_2};
     printf("pixel=%08x iosurface=%d size=%zux%zu", CVPixelBufferGetPixelFormatType(buffer),
            CVPixelBufferGetIOSurface(buffer) != NULL, CVPixelBufferGetWidth(buffer),
            CVPixelBufferGetHeight(buffer));
@@ -78,13 +81,14 @@ static void describe(CVPixelBufferRef buffer) {
         CFTypeRef value = CVBufferCopyAttachment(buffer, keys[i], NULL);
         // 임의 메타데이터는 로그에 출력하지 않는다.
         printf(" %s=%s", ((const char *[]){"matrix", "primaries", "transfer"})[i],
-               !value                                                  ? "missing"
-               : CFEqual(value, kCVImageBufferYCbCrMatrix_ITU_R_709_2) ? "709"
-                                                                       : "other");
+               !value                        ? "missing"
+               : CFEqual(value, expected[i]) ? "709"
+                                             : "other");
         if (value)
             CFRelease(value);
     }
     puts(" hw=1");
+    fflush(stdout);
 }
 
 int mote_decode(Decoder *d, const uint8_t *bytes, size_t length, int64_t index, int fps,

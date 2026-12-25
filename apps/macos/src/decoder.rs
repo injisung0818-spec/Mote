@@ -1,7 +1,10 @@
 //! C 브리지는 입력을 호출 중 복사하고 대기 후 소유 참조 한 개를 반환한다.
 use crate::annex::{Config, Result, Unit};
 use objc2_core_foundation::CFRetained;
-use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetPixelFormatType};
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType,
+    CVPixelBufferGetPlaneCount, CVPixelBufferGetWidth,
+};
 use std::{
     ffi::c_void,
     ptr::{self, NonNull},
@@ -74,7 +77,16 @@ impl Decoder {
             });
         }
         let buffer = unsafe { CFRetained::from_raw(NonNull::new(ptr).ok_or("출력 없음")?) };
-        if CVPixelBufferGetPixelFormatType(&buffer) != self.pixel {
+        if (
+            CVPixelBufferGetWidth(&buffer) as u32,
+            CVPixelBufferGetHeight(&buffer) as u32,
+        ) != self.config.size
+        {
+            return Err("SPS와 출력 크기 불일치");
+        }
+        if CVPixelBufferGetPixelFormatType(&buffer) != self.pixel
+            || CVPixelBufferGetPlaneCount(&buffer) != 2
+        {
             return Err("출력 포맷 또는 IOSurface 불일치");
         }
         Ok(Buffer(buffer))
