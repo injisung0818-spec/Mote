@@ -43,12 +43,49 @@ const MODES: [(usize, usize); 4] = [(1920, 30), (1920, 60), (2560, 30), (2560, 6
 const TOP: f32 = 56.;
 const PANEL: f32 = 48.;
 const FOOT: f32 = 40.;
-fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
-    let width = w.min((h - TOP - FOOT) * 16. / 9.);
-    let height = width * 9. / 16.;
-    let u = (x - (w - width) / 2.) / width;
-    let v = (y - TOP - (h - TOP - FOOT - height) / 2.) / height;
-    ((0.0..=1.).contains(&u) && (0.0..=1.).contains(&v)).then_some((u, v))
+fn normalize(w: f32, h: f32, x: f32, y: f32, aspect: f32, bottom: f32) -> Option<(f32, f32)> {
+    let available = h - TOP - bottom;
+    if available <= 0. || w <= 0. {
+        return None;
+    }
+    let width = w.min(available * aspect);
+    let height = width / aspect;
+    let u = (x - (w - width) * 0.5) / width;
+    let v = (y - TOP - (available - height) * 0.5) / height;
+    let inside = |a: f32| (-f32::EPSILON..=1. + f32::EPSILON).contains(&a);
+    (inside(u) && inside(v)).then_some((u.clamp(0., 1.), v.clamp(0., 1.)))
+}
+
+#[derive(Default)]
+struct Input {
+    pointer: Option<(f32, f32)>,
+    selected: bool,
+    keys: std::collections::HashSet<String>,
+    buttons: Vec<MouseButton>,
+    modifiers: Modifiers,
+    entries: usize,
+    exits: usize,
+    drags: usize,
+}
+impl Input {
+    fn update(&mut self, pos: Option<(f32, f32)>) {
+        match (self.pointer, pos) {
+            (Some(_), None) => {
+                self.exits += 1;
+                self.buttons.clear()
+            }
+            (None, Some(_)) => self.entries += 1,
+            _ => {}
+        }
+        self.pointer = pos;
+    }
+    fn reset(&mut self) {
+        self.update(None);
+        self.selected = false;
+        self.keys.clear();
+        self.buttons.clear();
+        self.modifiers = Modifiers::default();
+    }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Control {
@@ -79,7 +116,7 @@ struct Viewer {
     warm: bool,
     details: bool,
     events: [usize; 7],
-    pointer: Option<(f32, f32)>,
+    input: Input,
 }
 impl Viewer {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -90,7 +127,7 @@ impl Viewer {
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |this, _, _| {
             this.events[6] += 1;
-            this.pointer = None
+            this.input.reset()
         })
         .detach();
         let image = std::env::var_os("MOTE_IMAGE").is_some();
@@ -150,7 +187,7 @@ impl Viewer {
             warm: bench,
             details: false,
             events: [0; 7],
-            pointer: None,
+            input: Input::default(),
         }
     }
     fn select(&mut self, mode: usize, window: &mut Window) {
@@ -210,6 +247,7 @@ impl Viewer {
     }
 
     fn stop(&mut self, window: &mut Window) {
+        self.input.reset();
         self.surface = None;
         self.failure = None;
         self.last_layout = None;
@@ -232,6 +270,7 @@ impl Viewer {
         }
     }
     fn control(&mut self, action: Control, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.reset();
         if action == Control::Details {
             self.details = !self.details;
             return;
@@ -295,6 +334,28 @@ impl Viewer {
         }
     }
 
+    fn locate(&mut self, pos: Point<Pixels>, window: &Window) -> bool {
+        use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
+        let size = window.viewport_size();
+        let point = self.source.frame.as_ref().and_then(|frame| {
+            let aspect = match frame {
+                Frame::Video(pixel) => {
+                    CVPixelBufferGetWidth(pixel) as f32 / CVPixelBufferGetHeight(pixel) as f32
+                }
+                Frame::Image(_) => 16. / 9.,
+            };
+            normalize(
+                size.width.into(),
+                size.height.into(),
+                pos.x.into(),
+                pos.y.into(),
+                aspect,
+                self.bottom(),
+            )
+        });
+        self.input.update(point);
+        point.is_some()
+    }
     fn bottom(&self) -> f32 {
         FOOT + if self.details { PANEL } else { 0. }
     }
@@ -514,10 +575,11 @@ impl Render for Viewer {
         };
         let [down, up, mods, moves, clicks, scroll, focus] = self.events;
         let pos = self
+            .input
             .pointer
             .map(|(x, y)| format!("{x:.3}, {y:.3}"))
             .unwrap_or_else(|| "영역 밖".into());
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -525,30 +587,73 @@ impl Render for Viewer {
             .text_color(rgb(0xeff2f4))
             .text_size(px(13.))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, _| {
-                this.events[0] += 1;
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.modifiers.platform && matches!(e.keystroke.key.as_str(), "w" | "q") {
                     window.remove_window()
+                } else if this.input.selected
+                    && !e.keystroke.modifiers.platform
+                    && this.focus.is_focused(window)
+                {
+                    this.input.keys.insert(e.keystroke.key.clone());
+                    this.events[0] += 1;
+                    cx.notify()
                 }
             }))
-            .on_key_up(cx.listener(|this, _, _, _| this.events[1] += 1))
-            .on_modifiers_changed(cx.listener(|this, _, _, _| this.events[2] += 1))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, _| {
-                this.events[3] += 1;
-                let size = window.viewport_size();
-                this.pointer = normalize(
-                    size.width.into(),
-                    size.height.into(),
-                    e.position.x.into(),
-                    e.position.y.into(),
-                );
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                if this.input.keys.remove(&e.keystroke.key) {
+                    this.events[1] += 1;
+                    cx.notify()
+                }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.events[4] += 1),
-            )
-            .on_scroll(cx.listener(|this, _, _, _| this.events[5] += 1))
-            .child(
+            .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| {
+                if this.input.selected {
+                    this.input.modifiers = e.modifiers;
+                    this.events[2] += 1;
+                    cx.notify()
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                if this.locate(e.position, window) {
+                    this.events[3] += 1;
+                    if e.pressed_button
+                        .is_some_and(|b| this.input.buttons.contains(&b))
+                    {
+                        this.input.drags += 1
+                    }
+                }
+                if this.details {
+                    cx.notify()
+                }
+            }))
+            .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                if this.locate(e.position, window) {
+                    this.input.selected = true;
+                    this.input.modifiers = e.modifiers;
+                    if !this.input.buttons.contains(&e.button) {
+                        this.input.buttons.push(e.button)
+                    }
+                    this.events[4] += 1
+                } else {
+                    this.input.reset()
+                }
+                cx.notify()
+            }))
+            .map(|mut root| {
+                root.interactivity().on_any_mouse_up(cx.listener(
+                    |this, e: &MouseUpEvent, window, _| {
+                        this.locate(e.position, window);
+                        this.input.buttons.retain(|b| *b != e.button)
+                    },
+                ));
+                root
+            })
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
+                if this.locate(e.position, window) {
+                    this.events[5] += 1;
+                    cx.notify()
+                }
+            }));
+        root.child(
                 div()
                     .flex()
                     .items_center()
@@ -632,7 +737,7 @@ impl Render for Viewer {
                             s.failures
                         )))
                         .child(div().child(format!(
-                            "이동 {moves}   클릭 {clicks}   스크롤 {scroll}   위치 {pos}"
+                            "이동 {moves}   클릭 {clicks}   스크롤 {scroll}   위치 {pos}   진입 {}  이탈 {}  드래그 {}", self.input.entries,self.input.exits,self.input.drags
                         ))),
                 )
             })
@@ -651,7 +756,46 @@ impl Render for Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bounds, DevicePixels, FOOT, MODES, ObjectFit, TOP, normalize, point, px, size};
+    use super::{Bounds, DevicePixels, FOOT, MODES, ObjectFit, TOP, point, px, size};
+
+    fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
+        super::normalize(w, h, x, y, 16. / 9., FOOT)
+    }
+
+    #[test]
+    fn corners_and_bars_with_panel() {
+        for scale in [1., 2.] {
+            for (u, v) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.), (0.5, 0.5)] {
+                let pos = super::normalize(
+                    1000.,
+                    744.,
+                    (100. + u * 800.) * scale / scale,
+                    (TOP + v * 600.) * scale / scale,
+                    4. / 3.,
+                    FOOT + super::PANEL,
+                );
+                assert_eq!(pos, Some((u, v)));
+            }
+        }
+        assert_eq!(super::normalize(1000., 744., 99., 200., 4. / 3., 88.), None);
+        assert_eq!(
+            super::normalize(1000., 744., 500., 657., 4. / 3., 88.),
+            None
+        );
+    }
+    #[test]
+    fn drag_exit_and_focus_reset() {
+        let mut input = super::Input::default();
+        input.update(Some((0.4, 0.3)));
+        input.buttons.push(super::MouseButton::Left);
+        input.keys.insert("a".into());
+        input.selected = true;
+        input.update(None);
+        assert!(input.buttons.is_empty());
+        assert_eq!((input.entries, input.exits), (1, 1));
+        input.reset();
+        assert!(!input.selected && input.keys.is_empty());
+    }
 
     #[test]
     fn pointer_matches_gpui_contain_after_resize() {
