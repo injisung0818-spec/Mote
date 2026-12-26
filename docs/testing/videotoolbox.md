@@ -349,9 +349,41 @@ MTKView에 제출한 뒤 GPU 대기, 세션과 창 파기, autoreleasepool 배�
 정지한 뒤 두 번째 대조 검사에서 세션이 사라졌고 캐시 1개와 버퍼 backing 2개가 남았습니다.
 첫 원본 검사에서는 정지 시점 근처 표본에 세션 1개가 있어 정지 완료 확인 뒤에 합성 입력으로 재검사했습니다.
 
-이전 매핑 증가의 정확한 소유자와 GPU 내부 잔존 리소스는 미확정입니다. Instruments Allocations는 macOS 권한 대기 중 중단했습니다.
-Instruments Leaks, VM Tracker와 Metal System Trace 결과는 확보하지 못했습니다. CLI leaks와 vmmap은 별도 검사입니다.
-누수 부재를 보장하지 않으며 캐시 강제 초기화나 FFI 수명 변경을 하지 않았습니다.
+이전 매핑 증가의 정확한 소유자는 미확정입니다. Instruments 권한 확인 후 재시도했으나 Allocations는 대상 연결에 실패했습니다.
+Instruments Leaks는 첫 실행에서 kperf 경합이 있었고 단독 재시도에서도 task port를 얻지 못했습니다.
+VM Tracker 단독 템플릿은 목록에 없었습니다. CLI leaks와 vmmap 결과로 누수 부재를 보장할 수 없습니다.
+Allocations 연결을 시도한 별도 화면 밖 실행에서 최대 디코딩 110.90 ms가 나왔습니다. 40초 2,400장,
+교체와 오류 0건이었으며 연결 실패로 해당 지연의 구간은 식별하지 못했습니다.
+
+### Instruments Metal System Trace와 캐시 대조
+
+추가 시험은 합성 QHD 60 FPS, 420f, 별도 Metal 경로입니다. 화면 밖 11초 추적의 Mote 명령 버퍼 ID 657개가
+모두 완료 이벤트와 일치했고 오류 이벤트는 없었습니다. 기록 제한으로 프로세스가 종료되어 수명 종료 검증에는 사용하지 않았습니다.
+실제 MTKView는 준비 5초 후 85.013초 동안 5,100장을 모두 디코딩·제출·GPU 완료했고 오류와 교체 0건,
+평균 디코딩 3.582 ms, 최대 28.436 ms로 정상 종료했습니다.
+
+[MTLDevice.currentAllocatedSize](https://developer.apple.com/documentation/metal/mtldevice/currentallocatedsize)의
+Mote 표본 11,961개에서 다음 결과를 얻었습니다. 시각은 추적 시작 기준입니다. Metal 자원에 귀속된 크기이며
+프로세스 RSS, IOSurface 상주 크기나 별도 VRAM과 일치하지 않습니다. 서로 더하지 않습니다.
+
+| 시간(초) | 0~10 | 10~20 | 20~30 | 30~40 | 40~50 | 50~60 | 60~70 | 70~80 | 80~90 | 마지막 표본 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 구간 최대 MiB | 86.34 | 186.69 | 308.16 | 408.50 | 508.84 | 630.31 | 635.59 | 615.91 | 646.16 | 9.56 |
+
+직접적인 캐시 영향을 분리하기 위해 네이티브 브리지로 합성 QHD 첫 IDR을 60 FPS로 2,400번 처리했습니다.
+화면 밖 명령마다 완료를 기다리고 프레임을 반납했습니다. 마지막에 디코더를 닫고 캐시를 한 번만 비웠습니다.
+두 번째 실행에서는 렌더러보다 먼저 캐시의 소유 참조를 반납하고 핸들을 비웠습니다. 단위는 MiB입니다.
+
+| 실행 | 디코더 종료 | flush 직후 | flush 호출 ms | 캐시 해제 직후 | 렌더러 해제 직후 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 358.78 | 353.50 | 0.0127 | 함께 해제 | 0.44 |
+| 2 | 432.72 | 416.88 | 0.0448 | 15.50 | 0.44 |
+
+이 실험에서는 캐시 수명이 Metal 할당량의 큰 부분에 영향을 줬습니다. 기존 IOSurface 매핑 증가까지 같은 원인이라고 단정할 수 없습니다.
+[캐시의 자동 만료](https://developer.apple.com/documentation/corevideo/kcvmetaltexturecachemaximumtextureagekey)와
+[수동 정리](https://developer.apple.com/documentation/corevideo/cvmetaltexturecacheflush%28_%3A_%3A%29)는 별개입니다.
+단일 flush의 즉시 회수량은 작았고 다음 장 재생성 비용은 미측정입니다. 제품 경로에는 강제 초기화나 수명 변경을 적용하지 않았습니다.
+장시간 currentAllocatedSize와 종료 전후를 함께 추적하고, 캐시 보관 시간 조정에 따른 재사용률과 p99를 비교해야 합니다.
 
 ### 실제 창과 회귀
 
