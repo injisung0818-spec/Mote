@@ -206,3 +206,24 @@ MEM은 GPU 완료 후 반납 직전의 번호, 호스트 시각, 장치 할당�
 출력 타깃 할당량 순이며 크기는 바이트입니다. 같은 IOSurface를 가리키는 수치를 합산하지 않습니다.
 CALL은 프레임 번호, 콜백 종료 직전 시각, 대기 구간 작업자 CPU ns, 같은 스레드 여부, 동기 대조 여부 순입니다.
 동기 대조는 MOTE_TRACE=1과 MOTE_SYNC_TEST=1을 함께 설정합니다. 실제 재생은 두 변수를 해제합니다.
+
+## 단일 창 회귀 검사
+
+기본 파일 출력은 integrated입니다. GPUI 직접 비교에는 MOTE_RENDERER=gpui를 명시합니다.
+테스트 중 화면을 잠그지 말고 실제 영상은 신뢰할 수 있는 로컬 환경에서만 재생합니다.
+각 실행은 존재하지 않는 local 하위 경로를 지정합니다. 120 AU 합성 파일 준비 방법은 위 절차를 따릅니다.
+
+```sh
+cargo build --locked --release -p mote-client
+MOTE_UI_TEST=1 MOTE_H264=local/vt/1920-tv.h264 MOTE_SWITCH_FILE=local/vt/2560-tv.h264 MOTE_FPS=60 target/release/mote-client
+MOTE_UI_TEST=1 MOTE_WINDOW_TEST=1 MOTE_H264=local/vt/1920-tv.h264 MOTE_FPS=60 target/release/mote-client
+MOTE_SUITE=matrix caffeinate -di bash scripts/stability-video.sh local/capture.h264 local/vt/1920-tv.h264 local/matrix
+MOTE_SUITE=integrated-visibility caffeinate -di bash scripts/stability-video.sh local/capture.h264 local/vt/2560-tv.h264 local/visibility
+MOTE_SUITE=integrated caffeinate -di bash scripts/stability-video.sh local/capture.h264 local/vt/2560-tv.h264 local/long
+python3 scripts/analyze-stability.py local/long/A-integrated.log
+python3 scripts/visibility-report.py local/visibility/V-integrated.log
+```
+
+matrix는 각 31초, integrated는 1,801초이며 준비 5초를 제외합니다. 가시성 시험은 합성 영상만 쓰며
+시험용 가림 창을 만들어 포커스, Space, 전체 화면과 최소화를 변경합니다. 결과 해석은
+[통합 측정 문서](../testing/integrated-metal.md)를 따릅니다.

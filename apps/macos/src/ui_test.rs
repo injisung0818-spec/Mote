@@ -15,6 +15,9 @@ pub(super) fn schedule(window: &Window, cx: &Context<Viewer>) {
                 .update(|window, cx| {
                     window.refresh();
                     window.draw(cx).clear(cx);
+                    if matches!(step, 5 | 15 | 25) {
+                        exercise_input(window, cx)
+                    }
                 })
                 .is_err()
             {
@@ -23,7 +26,17 @@ pub(super) fn schedule(window: &Window, cx: &Context<Viewer>) {
             let result = this.update_in(cx, |v, window, cx| {
                 match step {
                     6 | 16 | 26 => {
-                        if !matches!(v.source.frame, Some(Frame::Video(_))) {
+                        let n = (step + 4) / 10;
+                        println!("입력 검사 {:?} 드래그 {}", v.events, v.input.drags);
+                        if !matches!(v.source.frame, Some(Frame::Video(_)))
+                            || v.events[0] < n
+                            || v.events[1] < n
+                            || v.events[4] != n
+                            || v.events[5] < n
+                            || v.input.drags < n
+                            || !v.input.buttons.is_empty()
+                            || v.input.selected
+                        {
                             return false;
                         }
                         v.control(Control::Playback, window, cx);
@@ -33,6 +46,18 @@ pub(super) fn schedule(window: &Window, cx: &Context<Viewer>) {
                     }
                     7 | 17 | 27 => v.control(Control::Playback, window, cx),
                     10 => v.control(Control::Details, window, cx),
+                    11 => window.resize(size(px(860.), px(360.))),
+                    13 => window.resize(size(px(860.), px(880.))),
+                    14 => window.resize(size(px(1320.), px(380.))),
+                    18 => v.control(Control::Details, window, cx),
+                    19 => v.control(Control::Details, window, cx),
+                    21 => window.resize(size(px(920.), px(570.))),
+                    22 => {
+                        if let Some(other) = std::env::var_os("MOTE_SWITCH_FILE") {
+                            v.path = Some(other.into());
+                            v.restart(window)
+                        }
+                    }
                     12 => window.resize(size(px(920.), px(570.))),
                     20 => v.control(Control::Rate(0), window, cx),
                     30 => v.control(Control::Rate(1), window, cx),
@@ -135,4 +160,60 @@ fn exercise_window(window: &Window, cx: &Context<Viewer>) {
         }
     })
     .detach()
+}
+
+// 실제 창의 GPUI 이벤트 라우터를 거친다. 시스템 전역으로 입력을 보내지 않는다.
+fn exercise_input(window: &mut Window, cx: &mut App) {
+    let position = point(
+        window.viewport_size().width * 0.5,
+        window.viewport_size().height * 0.5,
+    );
+    let key = Keystroke::parse("a").unwrap();
+    for event in [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: key.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        PlatformInput::ModifiersChanged(ModifiersChangedEvent::default()),
+        PlatformInput::KeyUp(KeyUpEvent { keystroke: key }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: position + point(px(10.), px(10.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(10.), px(5.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            ..Default::default()
+        }),
+        PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., 1.)),
+            ..Default::default()
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: point(px(10.), px(5.)),
+            ..Default::default()
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: point(px(10.), px(5.)),
+            ..Default::default()
+        }),
+    ] {
+        window.dispatch_event(event, cx);
+    }
 }
