@@ -8,6 +8,16 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Instant};
 
+fn output_format() -> u32 {
+    if std::env::var_os("MOTE_VIDEO_RANGE").is_some()
+        && std::env::var("MOTE_RENDERER").as_deref() != Ok("gpui")
+    {
+        crate::decoder::VIDEO
+    } else {
+        FULL
+    }
+}
+
 pub fn run() {
     gpui_platform::application().run(|cx| {
         let bounds = Bounds::centered(None, size(px(1024.), px(672.)), cx);
@@ -31,13 +41,51 @@ pub fn run() {
 
 const MODES: [(usize, usize); 4] = [(1920, 30), (1920, 60), (2560, 30), (2560, 60)];
 const TOP: f32 = 56.;
+const PANEL: f32 = 48.;
 const FOOT: f32 = 40.;
-fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
-    let width = w.min((h - TOP - FOOT) * 16. / 9.);
-    let height = width * 9. / 16.;
-    let u = (x - (w - width) / 2.) / width;
-    let v = (y - TOP - (h - TOP - FOOT - height) / 2.) / height;
-    ((0.0..=1.).contains(&u) && (0.0..=1.).contains(&v)).then_some((u, v))
+fn normalize(w: f32, h: f32, x: f32, y: f32, aspect: f32, bottom: f32) -> Option<(f32, f32)> {
+    let available = h - TOP - bottom;
+    if available <= 0. || w <= 0. {
+        return None;
+    }
+    let width = w.min(available * aspect);
+    let height = width / aspect;
+    let u = (x - (w - width) * 0.5) / width;
+    let v = (y - TOP - (available - height) * 0.5) / height;
+    let inside = |a: f32| (-f32::EPSILON..=1. + f32::EPSILON).contains(&a);
+    (inside(u) && inside(v)).then_some((u.clamp(0., 1.), v.clamp(0., 1.)))
+}
+
+#[derive(Default)]
+struct Input {
+    pointer: Option<(f32, f32)>,
+    selected: bool,
+    keys: std::collections::HashSet<String>,
+    buttons: Vec<MouseButton>,
+    modifiers: Modifiers,
+    entries: usize,
+    exits: usize,
+    drags: usize,
+}
+impl Input {
+    fn update(&mut self, pos: Option<(f32, f32)>) {
+        match (self.pointer, pos) {
+            (Some(_), None) => {
+                self.exits += 1;
+                self.buttons.clear()
+            }
+            (None, Some(_)) => self.entries += 1,
+            _ => {}
+        }
+        self.pointer = pos;
+    }
+    fn reset(&mut self) {
+        self.update(None);
+        self.selected = false;
+        self.keys.clear();
+        self.buttons.clear();
+        self.modifiers = Modifiers::default();
+    }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Control {
@@ -50,6 +98,11 @@ enum Control {
     Details,
 }
 struct Viewer {
+    integrated: bool,
+    pattern: bool,
+    failure: Option<&'static str>,
+    last_layout: Option<(Size<Pixels>, f32, bool)>,
+    surface: Option<crate::metal::Metal>,
     path: Option<PathBuf>,
     repeat: bool,
     generation: u64,
@@ -63,7 +116,7 @@ struct Viewer {
     warm: bool,
     details: bool,
     events: [usize; 7],
-    pointer: Option<(f32, f32)>,
+    input: Input,
 }
 impl Viewer {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -74,7 +127,7 @@ impl Viewer {
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |this, _, _| {
             this.events[6] += 1;
-            this.pointer = None
+            this.input.reset()
         })
         .detach();
         let image = std::env::var_os("MOTE_IMAGE").is_some();
@@ -87,7 +140,7 @@ impl Viewer {
                 } else {
                     60
                 },
-                crate::decoder::FULL,
+                output_format(),
                 std::env::var("MOTE_SECONDS")
                     .ok()
                     .and_then(|s| s.parse::<u64>().ok())
@@ -116,6 +169,11 @@ impl Viewer {
         let path = player.as_ref().map(|p| p.path.clone());
         let mode = usize::from(player.as_ref().is_some_and(|p| p.fps == 60));
         Self {
+            integrated: std::env::var("MOTE_RENDERER").as_deref() != Ok("gpui"),
+            pattern: bench || image || std::env::var_os("MOTE_PATTERN").is_some(),
+            failure: None,
+            last_layout: None,
+            surface: None,
             path,
             repeat: player.is_some(),
             generation: 0,
@@ -129,7 +187,7 @@ impl Viewer {
             warm: bench,
             details: false,
             events: [0; 7],
-            pointer: None,
+            input: Input::default(),
         }
     }
     fn select(&mut self, mode: usize, window: &mut Window) {
@@ -188,21 +246,33 @@ impl Viewer {
         s.submitted += 1;
     }
 
-    fn restart(&mut self, window: &mut Window) {
+    fn stop(&mut self, window: &mut Window) {
+        self.input.reset();
+        self.surface = None;
+        self.failure = None;
+        self.last_layout = None;
         self.generation += 1;
-        self.player = None;
+        if let Some(player) = self.player.take() {
+            player.retire()
+        }
         self.source.clear(window);
+    }
+    fn restart(&mut self, window: &mut Window) {
+        self.stop(window);
         if let Some(path) = &self.path {
             self.player = Some(Player::new(
                 path.clone(),
                 MODES[self.mode].1 as i32,
-                FULL,
+                output_format(),
                 None,
                 self.repeat,
             ));
         }
     }
     fn control(&mut self, action: Control, window: &mut Window, cx: &mut Context<Self>) {
+        // 키보드나 자동 시험에서도 새 세대의 알림 수신기를 다음 렌더에서 연결한다.
+        cx.notify();
+        self.input.reset();
         if action == Control::Details {
             self.details = !self.details;
             return;
@@ -232,14 +302,14 @@ impl Viewer {
                 .detach();
             }
             Control::Pattern => {
+                self.pattern = true;
                 self.path = None;
                 self.restart(window);
                 self.select(self.mode, window)
             }
             Control::Playback => {
                 if self.player.as_ref().is_some_and(|p| !p.finished()) {
-                    self.player = None;
-                    self.source.clear(window);
+                    self.stop(window);
                 } else {
                     self.restart(window)
                 }
@@ -266,6 +336,134 @@ impl Viewer {
         }
     }
 
+    fn locate(&mut self, pos: Point<Pixels>, window: &Window) -> bool {
+        use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
+        let size = window.viewport_size();
+        let point = self.source.frame.as_ref().and_then(|frame| {
+            let aspect = match frame {
+                Frame::Video(pixel) => {
+                    CVPixelBufferGetWidth(pixel) as f32 / CVPixelBufferGetHeight(pixel) as f32
+                }
+                Frame::Image(_) => 16. / 9.,
+            };
+            normalize(
+                size.width.into(),
+                size.height.into(),
+                pos.x.into(),
+                pos.y.into(),
+                aspect,
+                self.bottom(),
+            )
+        });
+        self.input.update(point);
+        point.is_some()
+    }
+    fn bottom(&self) -> f32 {
+        FOOT + if self.details { PANEL } else { 0. }
+    }
+
+    fn drive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        if let Some(wake) = self.player.as_mut().and_then(|p| p.wake.take()) {
+            cx.spawn_in(window, async move |this, cx| {
+                while wake.recv().await.is_ok() {
+                    if !matches!(
+                        this.update_in(cx, |v, w, cx| {
+                            if v.generation != generation || v.player.is_none() {
+                                return false;
+                            }
+                            v.present(w, cx);
+                            if v.player.as_ref().is_some_and(Player::finished) {
+                                cx.notify()
+                            }
+                            true
+                        }),
+                        Ok(true)
+                    ) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        // 가시성 복원과 레이아웃 변경은 새 디코딩 알림 없이도 처리한다.
+        self.present(window, cx);
+    }
+
+    fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(reason) = self.draw_frame(window, cx) {
+            let timed = self.player.as_ref().is_some_and(|p| p.seconds.is_some());
+            self.stop(window);
+            self.failure = Some(reason);
+            eprintln!("재생 오류 · {reason}");
+            cx.notify();
+            if timed {
+                std::process::exit(1)
+            }
+        }
+    }
+
+    fn draw_frame(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> crate::annex::Result<()> {
+        let bottom = self.bottom();
+        let Some(p) = self.player.as_mut() else {
+            return Ok(());
+        };
+        if let Some(e) = p.error() {
+            return Err(e);
+        }
+        let started = Instant::now();
+        let layout = (window.viewport_size(), window.scale_factor(), self.details);
+        let visible = match self.surface.as_mut() {
+            Some(m) => m.layout(window, TOP, bottom)?,
+            None => crate::metal::visible(),
+        };
+        if visible {
+            if let Some(frame) = p.take() {
+                if self.surface.is_none() {
+                    let mut m = crate::metal::Metal::new(false)?;
+                    if !m.layout(window, TOP, bottom)? {
+                        return Ok(());
+                    }
+                    self.surface = Some(m);
+                }
+                let m = self.surface.as_mut().unwrap();
+                m.submit(&frame.buffer, false, frame.index)?;
+                let measured = p.submit(&frame, started);
+                m.wait(None)?;
+                if measured {
+                    p.callbacks += 1
+                }
+                let first = self.source.frame.is_none();
+                self.source.frame = Some(Frame::Video(frame.buffer.0));
+                self.last_layout = Some(layout);
+                if first || frame.index % 15 == 0 {
+                    cx.notify()
+                }
+            } else if self.last_layout != Some(layout)
+                && let Some(Frame::Video(last)) = &self.source.frame
+                && let Some(m) = self.surface.as_mut()
+            {
+                m.submit(&crate::decoder::Buffer(last.clone()), false, -1)?;
+                m.wait(None)?;
+                self.last_layout = Some(layout);
+            }
+        } else if p.seconds.is_some() {
+            p.finish_hidden();
+        }
+        if p.finished() && p.seconds.is_some() {
+            p.report();
+            if !p.successful() || p.callbacks == 0 {
+                return Err("측정 실패");
+            }
+            self.player = None;
+            cx.quit();
+        }
+        Ok(())
+    }
     fn button(
         &self,
         label: &'static str,
@@ -284,43 +482,46 @@ impl Viewer {
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.control(action, window, cx);
-                cx.notify();
             }))
     }
 }
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        window.request_animation_frame();
-        if self.player.as_ref().is_some_and(Player::tracing) {
-            println!("DRAW {:.6}", epoch());
-        }
-        if let Some(player) = self.player.as_mut() {
-            let start = Instant::now();
-            if let Some(p) = player.take() {
-                self.source.clear(window);
-                self.source.frame = Some(Frame::Video(p.buffer.0.clone()));
-                if player.submit(&p, start) {
-                    let generation = self.generation;
-                    cx.on_next_frame(window, move |this, _, _| {
-                        if this.generation == generation
-                            && let Some(player) = this.player.as_mut()
-                        {
-                            player.callbacks += 1
-                        }
-                    });
-                }
-            } else if player.finished() && player.seconds.is_some() {
-                player.report();
-                let ok = player.successful() && player.callbacks > 0;
-                self.player = None;
-                if !ok {
-                    std::process::exit(1)
-                }
-                cx.quit();
+        if self.integrated && self.player.is_some() {
+            self.drive(window, cx);
+        } else if self.player.is_some() || (self.pattern && self.path.is_none()) {
+            window.request_animation_frame();
+            if self.player.as_ref().is_some_and(Player::tracing) {
+                println!("DRAW {:.6}", epoch());
             }
-        } else if self.path.is_none() {
-            self.update_video(window, cx);
+            if let Some(player) = self.player.as_mut() {
+                let start = Instant::now();
+                if let Some(p) = player.take() {
+                    self.source.clear(window);
+                    self.source.frame = Some(Frame::Video(p.buffer.0.clone()));
+                    if player.submit(&p, start) {
+                        let generation = self.generation;
+                        cx.on_next_frame(window, move |this, _, _| {
+                            if this.generation == generation
+                                && let Some(player) = this.player.as_mut()
+                            {
+                                player.callbacks += 1
+                            }
+                        });
+                    }
+                } else if player.finished() && player.seconds.is_some() {
+                    player.report();
+                    let ok = player.successful() && player.callbacks > 0;
+                    self.player = None;
+                    if !ok {
+                        std::process::exit(1)
+                    }
+                    cx.quit();
+                }
+            } else if self.path.is_none() {
+                self.update_video(window, cx);
+            }
         }
         let (w, fps) = MODES[self.mode];
         let s = &self.stats;
@@ -340,11 +541,18 @@ impl Render for Viewer {
         let file = self.path.is_some();
         let playing = self.player.as_ref().is_some_and(|p| !p.finished());
         let status = match &self.player {
-            Some(p) => p.status(),
+            Some(p) => format!(
+                "H.264 · {}   {}",
+                if self.integrated { "MTKView" } else { "GPUI" },
+                p.status()
+            ),
+            None if self.failure.is_some() => "재생 중단".into(),
+            None if !file && !self.pattern => "로컬 재생 · 미연결".into(),
             None if file => "정지 · 재생을 누르면 처음부터 시작합니다".to_string(),
             _ => status,
         };
         let video = match &self.source.frame {
+            Some(Frame::Video(_)) if self.surface.is_some() => div().size_full().into_any_element(),
             Some(Frame::Video(v)) => surface(v.clone()).size_full().into_any_element(),
             Some(Frame::Image(i)) => img(i.clone())
                 .object_fit(ObjectFit::Contain)
@@ -355,7 +563,11 @@ impl Render for Viewer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(if playing {
+                .child(if let Some(reason) = self.failure {
+                    reason
+                } else if !file && !self.pattern {
+                    "로컬 H.264 파일을 열거나 합성 패턴을 선택하세요"
+                } else if playing {
                     "프레임 대기 중"
                 } else {
                     "로컬 파일 · 정지"
@@ -364,10 +576,11 @@ impl Render for Viewer {
         };
         let [down, up, mods, moves, clicks, scroll, focus] = self.events;
         let pos = self
+            .input
             .pointer
             .map(|(x, y)| format!("{x:.3}, {y:.3}"))
             .unwrap_or_else(|| "영역 밖".into());
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -375,30 +588,94 @@ impl Render for Viewer {
             .text_color(rgb(0xeff2f4))
             .text_size(px(13.))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, _| {
-                this.events[0] += 1;
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.modifiers.platform && matches!(e.keystroke.key.as_str(), "w" | "q") {
                     window.remove_window()
+                } else if this.input.selected
+                    && !e.keystroke.modifiers.platform
+                    && this.focus.is_focused(window)
+                {
+                    this.input.keys.insert(e.keystroke.key.clone());
+                    this.events[0] += 1;
+                    cx.notify()
                 }
             }))
-            .on_key_up(cx.listener(|this, _, _, _| this.events[1] += 1))
-            .on_modifiers_changed(cx.listener(|this, _, _, _| this.events[2] += 1))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, _| {
-                this.events[3] += 1;
-                let size = window.viewport_size();
-                this.pointer = normalize(
-                    size.width.into(),
-                    size.height.into(),
-                    e.position.x.into(),
-                    e.position.y.into(),
-                );
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                if this.input.keys.remove(&e.keystroke.key) {
+                    this.events[1] += 1;
+                    cx.notify()
+                }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.events[4] += 1),
-            )
-            .on_scroll(cx.listener(|this, _, _, _| this.events[5] += 1))
-            .child(
+            .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| {
+                if this.input.selected {
+                    this.input.modifiers = e.modifiers;
+                    this.events[2] += 1;
+                    cx.notify()
+                }
+            }))
+            .on_mouse_exit(cx.listener(|this, _, _, cx| {
+                this.input.update(None);
+                if this.details {
+                    cx.notify()
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                if this.locate(e.position, window) {
+                    this.events[3] += 1;
+                    if e.pressed_button
+                        .is_some_and(|b| this.input.buttons.contains(&b))
+                    {
+                        this.input.drags += 1
+                    }
+                }
+                if this.details {
+                    cx.notify()
+                }
+            }))
+            .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                if this.locate(e.position, window) {
+                    this.input.selected = true;
+                    this.input.modifiers = e.modifiers;
+                    if !this.input.buttons.contains(&e.button) {
+                        this.input.buttons.push(e.button)
+                    }
+                    this.events[4] += 1
+                } else {
+                    this.input.reset()
+                }
+                cx.notify()
+            }))
+            .map(|mut root| {
+                root.interactivity().on_any_mouse_up(cx.listener(
+                    |this, e: &MouseUpEvent, window, _| {
+                        this.locate(e.position, window);
+                        this.input.buttons.retain(|b| *b != e.button)
+                    },
+                ));
+                root
+            })
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
+                if this.locate(e.position, window) {
+                    this.events[5] += 1;
+                    cx.notify()
+                }
+            }));
+        let label = if self.bench {
+            "측정 중 · 미연결"
+        } else if self.failure.is_some() {
+            "재생 오류"
+        } else if playing && self.source.frame.is_none() {
+            "로딩 중"
+        } else if playing {
+            "로컬 재생"
+        } else if file {
+            "재생 종료"
+        } else if self.pattern {
+            "합성 패턴"
+        } else {
+            "로컬 · 대기"
+        };
+        root.child(
                 div()
                     .flex()
                     .items_center()
@@ -417,14 +694,10 @@ impl Render for Viewer {
                             .ml_3()
                             .flex_1()
                             .text_color(rgb(0xa7cec4))
-                            .child(if self.bench {
-                                "측정 중 · 미연결"
-                            } else {
-                                "테스트 · 미연결"
-                            }),
+                            .child(label),
                     )
                     .child(self.button("파일 열기", false, Control::Open, cx))
-                    .child(self.button("합성", !file, Control::Pattern, cx))
+                    .child(self.button("합성", self.pattern && !file, Control::Pattern, cx))
                     .when(file, |row| {
                         row.child(self.button(
                             if playing { "정지" } else { "재생" },
@@ -439,7 +712,7 @@ impl Render for Viewer {
                             cx,
                         ))
                     })
-                    .when(!file, |row| {
+                    .when(!file && self.pattern, |row| {
                         row.child(self.button("FHD", w == 1920, Control::Resolution(0), cx))
                             .child(self.button("QHD", w == 2560, Control::Resolution(1), cx))
                     })
@@ -456,26 +729,24 @@ impl Render for Viewer {
                     .min_h_0()
                     .w_full()
                     .bg(rgb(0x090b0c))
-                    .child(video)
-                    .when(self.details, |view| {
-                        view.child(
-                            div()
-                                .absolute()
-                                .top_3()
-                                .left_3()
-                                .rounded_md()
-                                .p_3()
-                                .bg(rgba(0x101216ee))
-                                .child(div().child(format!(
-                                    "키 ↓ {down}  ↑ {up}   보조 {mods}   포커스 {focus}   오류 {}",
-                                    s.failures
-                                )))
-                                .child(div().child(format!(
-                                    "이동 {moves}   클릭 {clicks}   스크롤 {scroll}   위치 {pos}"
-                                ))),
-                        )
-                    }),
+                    .child(video),
             )
+            .when(self.details, |view| {
+                view.child(
+                    div()
+                        .h(px(PANEL))
+                        .flex_none()
+                        .px_4()
+                        .bg(rgba(0x101216ee))
+                        .child(div().child(format!(
+                            "키 ↓ {down}  ↑ {up}   보조 {mods}   포커스 {focus}   오류 {}",
+                            s.failures
+                        )))
+                        .child(div().child(format!(
+                            "이동 {moves}   클릭 {clicks}   스크롤 {scroll}   위치 {pos}   진입 {}  이탈 {}  드래그 {}", self.input.entries,self.input.exits,self.input.drags
+                        ))),
+                )
+            })
             .child(
                 div()
                     .h(px(FOOT))
@@ -491,7 +762,46 @@ impl Render for Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bounds, DevicePixels, FOOT, MODES, ObjectFit, TOP, normalize, point, px, size};
+    use super::{Bounds, DevicePixels, FOOT, MODES, ObjectFit, TOP, point, px, size};
+
+    fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
+        super::normalize(w, h, x, y, 16. / 9., FOOT)
+    }
+
+    #[test]
+    fn corners_and_bars_with_panel() {
+        for scale in [1., 2.] {
+            for (u, v) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.), (0.5, 0.5)] {
+                let pos = super::normalize(
+                    1000.,
+                    744.,
+                    (100. + u * 800.) * scale / scale,
+                    (TOP + v * 600.) * scale / scale,
+                    4. / 3.,
+                    FOOT + super::PANEL,
+                );
+                assert_eq!(pos, Some((u, v)));
+            }
+        }
+        assert_eq!(super::normalize(1000., 744., 99., 200., 4. / 3., 88.), None);
+        assert_eq!(
+            super::normalize(1000., 744., 500., 657., 4. / 3., 88.),
+            None
+        );
+    }
+    #[test]
+    fn drag_exit_and_focus_reset() {
+        let mut input = super::Input::default();
+        input.update(Some((0.4, 0.3)));
+        input.buttons.push(super::MouseButton::Left);
+        input.keys.insert("a".into());
+        input.selected = true;
+        input.update(None);
+        assert!(input.buttons.is_empty());
+        assert_eq!((input.entries, input.exits), (1, 1));
+        input.reset();
+        assert!(!input.selected && input.keys.is_empty());
+    }
 
     #[test]
     fn pointer_matches_gpui_contain_after_resize() {

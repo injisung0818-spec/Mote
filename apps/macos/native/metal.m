@@ -266,6 +266,50 @@ double mote_wait(void *handle, uint8_t *rgb) {
 void mote_metal_free(void *handle) {
     @autoreleasepool {
         MoteMetal *m = (__bridge_transfer MoteMetal *)handle;
+        m->view.delegate = nil;
+        if (!m->window) [m->view removeFromSuperview];
         [m->window close];
     }
+}
+
+// GPUI가 포인터와 포커스를 단독 소유한다.
+@interface MoteSurface : MTKView
+@end
+@implementation MoteSurface
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)acceptsFirstResponder { return NO; }
+@end
+
+int mote_layout(void *handle, void *parent, double top, double bottom) {
+    if (!NSThread.isMainThread) return -1;
+    MoteMetal *m = (__bridge MoteMetal *)handle;
+    NSView *host = (__bridge NSView *)parent;
+    if (!host.window) return 0;
+    if (!m->view) {
+        MTKView *v = [[MoteSurface alloc] initWithFrame:NSZeroRect device:m->queue.device];
+        if (!v) return -1;
+        v.paused = YES;
+        v.autoResizeDrawable = NO;
+        v.clearColor = MTLClearColorMake(0, 0, 0, 1);
+        v.delegate = m;
+        m->view = v;
+        [host addSubview:v];
+        if (m->trace)
+            fprintf(stderr, "ATTACH same=%d flipped=%d scale=%.1f\n",
+                    v.window == host.window, host.isFlipped, host.window.backingScaleFactor);
+    }
+    MTKView *v = m->view;
+    if (v.superview != host || v.window != host.window) return -1;
+    NSRect rect = host.bounds;
+    rect.origin.y += host.isFlipped ? top : bottom;
+    rect.size.height = MAX(0, rect.size.height - top - bottom);
+    if (!NSEqualRects(rect, v.frame)) v.frame = rect;
+    CGSize pixels = [v convertSizeToBacking:v.bounds.size];
+    if (!CGSizeEqualToSize(v.drawableSize, pixels)) {
+        v.drawableSize = pixels;
+        if (m->trace) fprintf(stderr, "LAYOUT %.0f %.0f %.0f %.0f\n",
+                              rect.size.width, rect.size.height, pixels.width, pixels.height);
+    }
+    return pixels.width > 0 && pixels.height > 0 && !host.window.miniaturized &&
+           (host.window.occlusionState & NSWindowOcclusionStateVisible) ? 1 : 0;
 }

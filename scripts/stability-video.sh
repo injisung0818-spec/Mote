@@ -8,7 +8,7 @@ seconds=${MOTE_DURATION:-1801}
 run_case() {
     local tag="$3/$4-$2" pid next now start sample gpu locked
     echo "$4 시작 $(date)"
-    MOTE_TRACE=1 MOTE_FPS=60 MOTE_SECONDS="$seconds" MOTE_RENDERER="$2" MOTE_H264="$1" \
+    MOTE_TRACE=1 MOTE_FPS="${fps:-60}" MOTE_SECONDS="$seconds" MOTE_RENDERER="$2" MOTE_H264="$1" \
         target/release/mote-client >"$tag.log" 2>"$tag.trace" &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -41,6 +41,21 @@ run_case() {
     grep '^END ' "$tag.log"
 }
 case "${MOTE_SUITE:-all}" in
+    integrated)
+        run_case "$1" integrated "$3" A
+        ;;
+    matrix)
+        seconds=31
+        for fps in 30 60; do
+            run_case "$2" integrated "$3" "F$fps"
+            run_case "$1" integrated "$3" "Q$fps"
+        done
+        ;;
+    integrated-visibility)
+        export MOTE_OCCLUSION_TEST=1
+        seconds=150
+        run_case "$2" integrated "$3" V
+        ;;
     all|metal)
         run_case "$1" mtk "$3" A
         run_case "$2" mtk "$3" B

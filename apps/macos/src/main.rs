@@ -34,14 +34,14 @@ fn run() -> annex::Result<()> {
     }
     match var("MOTE_RENDERER").as_deref() {
         Ok("gpui-metal" | "mtk-metal" | "mtk") => return probe::run(),
-        Ok("gpui") | Err(_) => {}
+        Ok("gpui" | "integrated") | Err(_) => {}
         _ => return Err("렌더러 이름 오류"),
     }
     if var_os("MOTE_H264").is_some() {
         if !matches!(var("MOTE_FPS").as_deref(), Ok("30" | "60")) {
             return Err("파일 재생에는 MOTE_FPS=30 또는 60이 필요합니다");
         }
-        if var_os("MOTE_VIDEO_RANGE").is_some() {
+        if var_os("MOTE_VIDEO_RANGE").is_some() && var("MOTE_RENDERER").as_deref() == Ok("gpui") {
             return Err("GPUI는 420f만 지원합니다");
         }
         if let Ok(seconds) = var("MOTE_SECONDS")

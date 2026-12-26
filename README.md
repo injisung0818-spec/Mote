@@ -17,7 +17,8 @@ NVIDIA GeForce RTX 3050에서 NVENC H.264 인코딩과 QHD 파일 저장 및 VLC
 [macOS 시제품](apps/macos/README.md)에서 합성 패턴과 로컬 H.264 파일을 시험할 수 있습니다.
 Apple M5에서 합성 H.264와 Windows NVENC QHD 원본의 VideoToolbox 하드웨어 디코딩과 Metal 렌더링을 확인했습니다.
 [우선 아키텍처](docs/decisions/0003-videotoolbox.md)는 GPUI로 UI와 입력을 처리하고 별도 Metal 렌더러로 영상을 표시합니다.
-현재 두 창은 분리돼 있으며 GPUI 직접 출력도 비교용으로 유지합니다. [MTKView 30분 시험 두 건](docs/testing/videotoolbox.md)에서
+[단일 창](docs/decisions/0004-integrated-metal.md) 안에 MTKView를 배치했습니다. [통합 실측](docs/testing/integrated-metal.md)과 GPUI 직접 출력 및 독립 창을 비교할 수 있습니다.
+기존 [MTKView 30분 시험 두 건](docs/testing/videotoolbox.md)에서
 각각 평균 약 60 FPS를 제출했지만 합성 영상에서 108.435 ms의 지연이 한 번 발생해 추가 검증이 필요합니다.
 네트워크 재생과 원격 제어는 아직 구현하지 않았습니다.
 
@@ -39,7 +40,7 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 
 | 구성 요소 | 사용 또는 도입 예정 기술 |
 | --- | --- |
-| macOS 클라이언트 | Rust, GPUI 0.3.0, VideoToolbox, Metal 및 MTKView 비교 실험 |
+| macOS 클라이언트 | Rust, GPUI 0.3.0, VideoToolbox, Metal, MTKView |
 | Windows 호스트 | Rust, Windows Graphics Capture, D3D11 |
 | 영상 | NVIDIA NVENC 기반 H.264 |
 | 전송 | WebRTC |
@@ -77,7 +78,7 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 
 1. 기기 페어링, 권한, 버전별 세션 규격을 정의합니다.
 2. WGC 프레임 공급과 FPS 제한을 분석하고 GPU 처리 시간을 줄여 FHD·QHD 지속 60 FPS를 목표로 합니다. 30 FPS 설정과 장시간 안정성을 검증하고 자동화 테스트를 확장합니다.
-3. 보기 전용 시제품에서 별도 Metal 뷰를 통합하고 색 재현과 캡처부터 표시까지의 지연 시간을 측정합니다.
+3. 보기 전용 시제품에서 통합 Metal 뷰에 수신 영상을 연결하고 색 재현과 캡처부터 표시까지의 지연 시간을 측정합니다.
 4. 입력 제어 권한을 부여하고 회수하는 기능을 추가한 뒤 연결 중단 시 복구 동작을 검증합니다.
 
 ## 보안

@@ -130,7 +130,7 @@ BT.709 등 원본 색 정보와의 일치 여부, 디코더 자체 변환 비용
    호출 간 병렬성보다 수명과 순서를 우선했습니다. 출력 한 장을 덮어쓰고 UI가 보유한 참조와 GPU 처리 중 참조는 별도로 유지됩니다.
    세션 종료 시 대기, invalidate, release 순으로 정리합니다. 비 IDR 오류 후 다음 IDR까지 기다리고 세션을 다시 엽니다.
    IDR 오류나 누적 오류 5건이면 중단합니다. 이전 합성 경로의 4장 제한은 VideoToolbox 내부 풀에는 적용되지 않습니다.
-5. GPUI 창은 420f를 surface로 넘깁니다. 화면 밖 비교는 [같은 Metal 백엔드](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_renderer.rs#L662)의 PaintSurface와 render_scene을 씁니다.
+5. GPUI 직접 비교 창은 420f를 surface로 넘깁니다. 화면 밖 비교는 [같은 Metal 백엔드](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_renderer.rs#L662)의 PaintSurface와 render_scene을 씁니다.
    [MTKView 비교 구현](../../apps/macos/native/metal.m)은 자체 장치에서 CVMetalTextureCache로 Y와 CbCr 텍스처를 만들고 BT.709 변환을 수행합니다.
    창에서는 중앙 정렬과 비율 유지를 적용하고 같은 셰이더를 화면 밖에서도 사용합니다. 명령 완료까지 원본과 두 CVMetalTexture 참조를 보유합니다.
    색상 검사 외에는 디코딩된 픽셀을 CPU로 읽지 않습니다. 샘플링과 타깃 쓰기, 요청 범위가 다른 경우의 변환 비용이 있으며 드라이버 내부 복사 횟수는 미측정입니다.
@@ -156,3 +156,22 @@ WebRTC 연동 시 RTP 역패킷화와 유실 복구를 파일 파서 앞단과 �
 - GPUI 0.3.0의 MetalRenderer는 surface_textures를 완료 핸들러가 소유하도록 합니다. 일반 창의 명령 버퍼는 공개되지 않아
   완료 수나 실제 캐시 내부 참조 수는 미측정입니다. VideoToolbox 내부 풀과 합성 패턴용 CVPixelBufferPool도 구분합니다.
   관측한 객체 수는 retain 횟수가 아닙니다. 매 프레임 캐시를 비우는 변경은 하지 않았습니다.
+
+## 단일 창 로컬 재생
+
+[ADR 0004](../decisions/0004-integrated-metal.md)에 따라 앱의 Viewer가 재생 세대와 GPUI 창 상태를 관리합니다.
+파일 작업자는 Annex B를 AU로 분리하고 SPS/PPS 변경에 따라 VideoToolbox 세션을 재구성합니다.
+향후 WebRTC 수신부는 순서와 시간 정보를 갖춘 AU를 디코더에 공급하는 지점에서 연결합니다.
+현재의 파일 재생 속도 제어는 네트워크 시계로 사용하지 않습니다.
+
+1. 작업자는 디코딩 완료 후 IOSurface 기반 버퍼 한 장을 최신 슬롯에 넣고 용량 1의 채널로 깨웁니다.
+   알림에는 영상 참조가 없습니다. 이전 세대 알림은 폐기합니다.
+2. GPUI 메인 스레드에서 알림 또는 레이아웃 갱신 시 가시성을 확인합니다. 가려진 동안 최신 슬롯을
+   교체하고 복원되면 최신 장부터 제출합니다. 영상 업데이트 주기는 GPUI 직접 그리기와 분리합니다.
+3. Rust Metal 핸들이 Objective-C 객체를 소유합니다. 브리지는 부모 포인터를 저장하지 않고 자식만
+   유지합니다. MTKView는 수동 draw 방식으로 NV12 두 평면을 BT.709로 변환합니다. 캐시 보관 시간은
+   0.15초입니다. 명령 하나의 GPU 완료를 메인 스레드에서 기다린 뒤 평면과 입력 retain을 해제하므로
+   GPU 지연이 UI에 영향을 줄 수 있습니다. EOF와 크기 변경을 위해 마지막 출력 한 장은 별도로 보존합니다.
+4. 정지와 파일 변경 시 뷰 delegate를 끊고 자식을 제거합니다. 작업자에게 중단을 요청한 후 UI는
+   파일 I/O를 기다리지 않습니다. 작업자는 독립된 공유 상태를 소유하므로 이전 파일을 읽는 동안 잠시 겹칠 수 있습니다.
+   창 종료 시 활성 작업자를 정리합니다. 표시 콜백은 번호만 복사합니다. 창 소유권은 GPUI에 남습니다.

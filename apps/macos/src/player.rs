@@ -65,6 +65,7 @@ struct State {
     sessions: usize,
 }
 pub struct Player {
+    pub wake: Option<async_channel::Receiver<()>>,
     shared: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
     pub repeat: Arc<AtomicBool>,
@@ -82,7 +83,9 @@ pub struct Player {
 impl Player {
     pub fn new(path: PathBuf, fps: i32, pixel: u32, seconds: Option<u64>, repeat: bool) -> Self {
         let trace = std::env::var_os("MOTE_TRACE").is_some();
+        let (notify, wake) = async_channel::bounded(1);
         let mut p = Self {
+            wake: Some(wake),
             trace,
             visibility: None,
             shared: Default::default(),
@@ -173,6 +176,8 @@ impl Player {
                                     s.skips += 1
                                 }
                                 s.queue_peak = 1;
+                                // 1칸의 알림에는 프레임을 보관하지 않는다.
+                                let _ = notify.try_send(());
                                 if trace {
                                     let sessions = s.sessions;
                                     drop(s);
@@ -209,8 +214,14 @@ impl Player {
             s.error = result.err();
             s.end = Some(Instant::now());
             s.eof = true;
+            let _ = notify.try_send(());
         }));
         p
+    }
+    pub fn retire(mut self) {
+        self.stop.store(true, Ordering::Release);
+        // 파일 읽기나 디코더 정리를 UI에서 기다리지 않는다. 작업자는 Arc만 소유한다.
+        self.worker.take();
     }
     // 제한 시간 종료가 가림과 겹쳐도 복원을 무한 대기하지 않는다.
     pub fn finish_hidden(&self) -> bool {
@@ -241,7 +252,7 @@ impl Player {
                 if self.visibility.is_none()
                     && matches!(
                         std::env::var("MOTE_RENDERER").as_deref(),
-                        Ok("gpui" | "mtk") | Err(_)
+                        Ok("gpui" | "mtk" | "integrated") | Err(_)
                     )
                 {
                     crate::metal::watch();
@@ -279,6 +290,9 @@ impl Player {
         let s = self.shared.lock().unwrap();
         s.eof && s.latest.is_none()
     }
+    pub fn error(&self) -> Option<&'static str> {
+        self.shared.lock().unwrap().error
+    }
     pub fn status(&self) -> String {
         let s = self.shared.lock().unwrap();
         if let Some(e) = s.error {
@@ -306,7 +320,7 @@ impl Player {
             ),
         };
         format!(
-            "{label}    디코딩 {:.1} FPS / {:.2} ms    제출 {:.1} FPS    준비 {:.2} ms    누락 {}    오류 {}",
+            "{label}    디코딩 {:.1} FPS / {:.2} ms    제출 {:.1} FPS    준비 {:.2} ms    교체 {}    오류 {}",
             s.decoded.count as f64 / secs,
             s.decoded.avg(),
             self.prep.count as f64 / secs,
