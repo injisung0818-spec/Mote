@@ -1,7 +1,8 @@
 # Mote macOS 클라이언트 시제품
 
 [Issue #10](https://github.com/injisung0818-spec/Mote/issues/10)에서 Rust와 GPUI로 로컬 합성 영상을 표시합니다.
-Windows 연결, 디코딩, 입력 전송이 없으며 시스템 전역에서 키를 수집하지 않습니다.
+[Issue #12](https://github.com/injisung0818-spec/Mote/issues/12)에서 로컬 Annex B H.264 하드웨어 재생을 추가했습니다.
+Windows 연결 및 입력 전송은 제공하지 않으며 시스템 전역에서 키를 수집하지 않습니다.
 
 ## 실행
 
@@ -26,3 +27,22 @@ open target/release/Mote.app
 - [diagnostics.rs](src/diagnostics.rs)에서 측정 구간의 통계를 계산합니다.
 
 [측정 절차와 실측값](../../docs/testing/gpui.md) · [렌더링 구조](../../docs/architecture/README.md) · [기술 판단](../../docs/decisions/0002-gpui.md)
+
+## 로컬 H.264 재생
+
+1. **파일 열기**에서 신뢰하는 로컬 `.h264` 파일을 고릅니다. MP4/MOV 컨테이너는 지원하지 않습니다.
+2. 30 또는 60 FPS를 선택합니다. 설정을 변경하면 처음부터 시작합니다. 원본 PTS가 없는 파일에 적용할 재생 속도입니다.
+3. **정지**로 처리와 표시를 중단하고 **재생**으로 처음부터 다시 시작합니다. **반복**을 끄면 마지막 프레임에서 멈춥니다.
+4. **합성**으로 기존 FHD/QHD 패턴으로 돌아갑니다. **진단**은 두 모드에서 입력 횟수와 좌표를 보여줍니다.
+
+하단에서 실제 하드웨어 확인 결과와 포맷, 해상도, 디코딩 및 제출률, 평균 지연, 준비 시간, 출력 교체와 오류를 확인합니다.
+일반 창은 GPUI 420f 경로를 사용해 BT.709 색 오차가 발생할 수 있습니다. MTKView는 비교용 별도 창입니다.
+지원 범위는 순차 I/P, SPS/PPS와 IDR이 있는 단일 프로그램 스트림이며 입력 상한은 128 MiB입니다.
+
+```sh
+# 저장소 루트에서 실행한다. 파일명은 예시이며 원본을 Git에 추가하지 않는다.
+MOTE_H264=local/capture.h264 MOTE_FPS=60 target/release/mote-client
+MOTE_H264=local/capture.h264 MOTE_FPS=60 MOTE_SECONDS=31 MOTE_RENDERER=mtk MOTE_VIDEO_RANGE=1 target/release/mote-client
+```
+
+[파일 생성 및 검사](../../docs/development/README.md) · [디코딩과 렌더링 측정](../../docs/testing/videotoolbox.md) · [후속 기술 제안](../../docs/decisions/0003-videotoolbox.md)

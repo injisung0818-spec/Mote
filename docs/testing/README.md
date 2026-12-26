@@ -200,3 +200,8 @@ ffplay -f h264 -i test.h264
 
 [GPUI 측정 기록](gpui.md)에 두 표시 경로의 준비 시간, 제출률, 자원 표본과 입력 검증 범위를 정리했습니다.
 Windows 실기 결과와 독립적으로 측정했습니다.
+
+## macOS H.264 하드웨어 디코딩
+
+[VideoToolbox 실기 검사](videotoolbox.md)는 합성 H.264를 디코딩해 Metal 경로를 비교합니다.
+기존 합성 패턴과 Windows 캡처·인코딩 기록은 별도 실험으로 유지합니다.

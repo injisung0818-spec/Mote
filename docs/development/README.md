@@ -73,3 +73,71 @@ cargo build --locked --release -p mote-client
 ```
 
 macOS CI는 ARM64 빌드까지 검사합니다. 실제 창과 GPU에 필요한 검증은 로컬에서 따로 실행합니다.
+
+## VideoToolbox 실기 검사
+
+최신 macOS SDK와 Clang을 준비합니다. 제품 실행에는 FFmpeg가 필요하지 않습니다.
+로컬 합성 파일 생성과 색 검증에는 libx264를 포함한 FFmpeg와 Python 3을 사용합니다.
+아래 명령은 저장소 루트에서 실행합니다.
+
+```sh
+cargo build --locked --release -p mote-client
+bash scripts/generate-h264.sh
+cargo test --locked --release -p mote-client -- --include-ignored --test-threads=1
+python3 scripts/check-video-colors.py
+MOTE_UI_TEST=1 MOTE_FPS=60 MOTE_H264=local/vt/1920-tv.h264 target/release/mote-client
+MOTE_DECODE=local/vt/2560-tv.h264 target/release/mote-client
+```
+
+- `generate-h264.sh`는 testsrc2에 여덟 가지 색을 추가한 후 BT.709로 변환합니다. FHD와 QHD에서 각각 제한 범위(tv)와 전체 범위(pc)의
+  120프레임 영상을 만듭니다. 프레임당 슬라이스 4개, AUD 없음, GOP 60, B 프레임 없음, IDR마다 SPS/PPS 반복을 사용합니다.
+  기존 파일은 덮어쓰지 않습니다. 인코더 버전이 달라지면 바이트와 측정값도 달라질 수 있습니다.
+- 입력은 자체 생성한 색상 및 움직임 패턴이며 외부 영상과 오디오를 사용하지 않습니다. 생성 스크립트만 저장소에서 관리하고 영상과 FFmpeg 바이너리는 배포하지 않습니다.
+  별도 배포 시 [FFmpeg 라이선스](https://ffmpeg.org/legal.html), 사용한 외부 코덱 구성과 해당 지역의 H.264 배포 조건을 검토합니다.
+  실제 화면 파일은 `local/`에만 보관합니다. 로그, 화면, 경로를 외부에 공유하지 않습니다.
+- `MOTE_DECODE`는 대기 없는 순차 처리량 검사입니다. `MOTE_H264`는 환경 변수 `MOTE_FPS`를 30 또는 60으로 명시합니다.
+  앱에서 직접 여는 경우 툴바의 FPS를 사용합니다. `MOTE_VIDEO_RANGE=1`은 디코딩 전용 검사와 MTK 경로에서 420v를 요청합니다.
+- `MOTE_UI_TEST`는 위 120프레임 합성 파일을 대상으로 GPUI 이벤트 루프에서 뷰 그리기와 제어 로직을 호출합니다. 시스템 파일 선택 창은 직접 확인합니다.
+  `MOTE_BARS`는 색 검사 스크립트가 사용합니다. 두 변수 모두 평상시에는 설정하지 않습니다.
+- macOS CI는 네이티브 브리지 빌드와 일반 테스트까지 수행합니다. 하드웨어와 로컬 합성 파일이 필요한 두 테스트는 위 명령으로 실기에서 실행합니다.
+  Windows 빌드에는 Apple 프레임워크가 필요하지 않습니다.
+
+### 측정 재현
+
+```sh
+for width in 1920 2560; do
+  for fps in 30 60; do
+    for mode in gpui-metal mtk-metal mtk gpui; do
+      name="local/vt/$width-$fps-$mode"
+      bash scripts/measure-video.sh "local/vt/$width-tv.h264" "$fps" 31 "$mode" >"$name.log" 2>"$name.samples"
+    done
+    name="local/vt/$width-$fps-video"
+    MOTE_VIDEO_RANGE=1 bash scripts/measure-video.sh "local/vt/$width-tv.h264" "$fps" 31 mtk-metal >"$name.log" 2>"$name.samples"
+  done
+done
+python3 scripts/summarize-video.py local/vt/*-metal.log
+python3 scripts/summarize-video.py local/vt/*-gpui.log
+python3 scripts/summarize-video.py local/vt/*-mtk.log local/vt/*-video.log
+caffeinate -i bash scripts/measure-video.sh local/vt/2560-tv.h264 60 1801 gpui-metal >local/vt/steady.log 2>local/vt/steady.samples
+python3 scripts/summarize-video.py local/vt/steady.log
+```
+
+`gpui-metal`과 `mtk-metal`은 원본 해상도의 화면 밖 텍스처를, `mtk`는 MTKView 창을 사용합니다.
+세 경로는 GPU 완료 후 다음 장을 제출합니다. 별도 `gpui` 모드는 일반 GPUI 창의 제출 및 다음 갱신 콜백만 세므로 로그 이름 끝을 `-gpui.log`로 지정하면 요약 스크립트에서 GPU 완료와 구분합니다.
+창을 노출한 채 실행하고 표시 갱신 중단 경고가 있으면 결과를 제외합니다.
+
+### Windows 원본 재검증
+
+```sh
+wc -c local/capture.h264
+ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=width,height,nb_read_frames,color_space,color_range,color_transfer,color_primaries local/capture.h264
+MOTE_DECODE=local/capture.h264 target/release/mote-client
+MOTE_VIDEO_RANGE=1 MOTE_DECODE=local/capture.h264 target/release/mote-client
+MOTE_COMPARE=local/capture.h264 target/release/mote-client
+for mode in gpui mtk gpui-metal mtk-metal; do
+  bash scripts/measure-video.sh local/capture.h264 60 31 "$mode" >"local/nvenc-$mode.log" 2>"local/nvenc-$mode.samples"
+done
+```
+
+원본은 37,466,893바이트와 1,516개 AU, QHD를 대조합니다. 30 FPS도 같은 절차로 별도 측정하고 서로 다른 파일명으로 저장합니다.
+실제 화면을 담은 원본을 합성 색상 파일 대신 사용하지 않습니다. 원본의 녹화 시각과 프레임 간격은 복원할 수 없습니다.

@@ -14,8 +14,10 @@ NVIDIA GeForce RTX 3050에서 NVENC H.264 인코딩과 QHD 파일 저장 및 VLC
 세 경우 모두 입력이 60 FPS 미만이었고 GPU 입력 준비부터 출력 수신까지 평균 5 ms 이하 목표도 달성하지 못했습니다.
 [Windows 실기 테스트](docs/testing/README.md)에서 QHD 프레임 수신과 Ctrl+C 종료를 확인했으며 원격 세션을 실행할 수 있는 클라이언트와 호스트는 아직 없습니다.
 
-[macOS 시제품](apps/macos/README.md)은 GPUI에서 FHD·QHD 합성 프레임과 창 내부 입력을 시험합니다.
-[측정 결과](docs/testing/gpui.md)를 바탕으로 [GPUI 채택을 보류](docs/decisions/0002-gpui.md)했습니다. 실제 영상 디코딩과 원격 연결은 제공하지 않습니다.
+[macOS 시제품](apps/macos/README.md)에서 합성 패턴과 로컬 H.264 파일을 시험할 수 있습니다.
+Apple M5에서 합성 H.264와 Windows NVENC QHD 원본의 VideoToolbox 하드웨어 디코딩과 Metal 렌더링을 확인했습니다.
+[색상 및 성능 측정](docs/testing/videotoolbox.md)에 따라 [GPUI UI와 별도 Metal 영상 렌더러를 결합하는 방안](docs/decisions/0003-videotoolbox.md)을 제안합니다.
+네트워크 재생과 원격 제어는 아직 구현하지 않았습니다.
 
 ## 주요 기능
 
@@ -35,7 +37,7 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 
 | 구성 요소 | 사용 또는 도입 예정 기술 |
 | --- | --- |
-| macOS 클라이언트 | Rust + GPUI 0.3.0 실험, SwiftUI/AppKit 비교 예정 |
+| macOS 클라이언트 | Rust, GPUI 0.3.0, VideoToolbox, Metal 및 MTKView 비교 실험 |
 | Windows 호스트 | Rust, Windows Graphics Capture, D3D11 |
 | 영상 | NVIDIA NVENC 기반 H.264 |
 | 전송 | WebRTC |
@@ -73,7 +75,7 @@ Windows 호스트가 화면을 캡처해 NVENC로 인코딩하고, macOS 클라�
 
 1. 기기 페어링, 권한, 버전별 세션 규격을 정의합니다.
 2. WGC 프레임 공급과 FPS 제한을 분석하고 GPU 처리 시간을 줄여 FHD·QHD 지속 60 FPS를 목표로 합니다. 30 FPS 설정과 장시간 안정성을 검증하고 자동화 테스트를 확장합니다.
-3. VideoToolbox 출력의 색과 표시 주기를 비교한 뒤 화면 보기 전용 시제품을 만들고 캡처부터 화면 표시까지의 지연 시간을 측정합니다.
+3. 보기 전용 시제품에서 별도 Metal 뷰를 통합하고 색 재현과 캡처부터 표시까지의 지연 시간을 측정합니다.
 4. 입력 제어 권한을 부여하고 회수하는 기능을 추가한 뒤 연결 중단 시 복구 동작을 검증합니다.
 
 ## 보안

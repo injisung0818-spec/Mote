@@ -107,3 +107,33 @@ B에서 [CVMetalTextureCacheCreateTextureFromImage](https://developer.apple.com/
 [프래그먼트 셰이더](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/shaders.metal#L953)는 YCbCr을 고정 행렬로 RGB로 변환합니다.
 BT.709 등 원본 색 정보와의 일치 여부, 디코더 자체 변환 비용과 별도 GPU 변환 시 장치 및 완료 동기화를 검증해야 합니다.
 이번 실험은 디코더와 네트워크를 포함하지 않습니다.
+
+## 로컬 H.264 재생 실험
+
+위 연결 가설의 후속 작업으로 [Issue #12](https://github.com/injisung0818-spec/Mote/issues/12)에서 다음 경로를 구현했습니다.
+
+1. [Annex B 파서](../../apps/macos/src/annex.rs)가 3·4바이트 시작 코드를 분리하고 SPS와 PPS를 읽습니다.
+   AUD·SEI는 다음 영상 앞에 보존합니다. 순차 I/P에 한해 first_mb_in_slice가 0이면 새 AU를 시작하고 증가하는 나머지 슬라이스를 결합합니다.
+   IDR 이전은 버리고 변경된 파라미터는 다음 IDR에서 활성화합니다. 동일한 SPS/PPS 반복은 세션을 유지합니다.
+   파라미터 한 쌍만 활성화하며 B 프레임, 필드 영상, FMO, 임의 슬라이스 순서와 다중 프로그램은 지원하지 않습니다.
+   프레임 경계 전체를 판정하는 범용 H.264 파서는 아닙니다. 정상 헤더 뒤의 손실은 디코더가 은폐할 수 있습니다.
+2. NAL마다 4바이트 big-endian 길이를 붙여 AVCC 샘플을 만듭니다. 파일 128 MiB, 10만 NAL, 18,000 AU, AU당 8 MiB,
+   파라미터 각각 65,535바이트 및 누적 8 MiB로 한정합니다. 압축 데이터를 파일 단위로 읽어 변환 중 원본과 출력이 공존합니다.
+3. [디코더](../../apps/macos/src/decoder.rs)는 [Apple SDK 브리지](../../apps/macos/native/video.m)에서
+   CMVideoFormatDescriptionCreateFromH264ParameterSets로 포맷을 생성하고 CMBlockBuffer에 압축 데이터를 한 번 복사해 CMSampleBuffer를 구성합니다.
+   VTDecompressionSessionCreate에 하드웨어 필수 조건을 전달하고 첫 콜백 후
+   [UsingHardwareAcceleratedVideoDecoder](https://developer.apple.com/documentation/videotoolbox/kvtdecompressionpropertykey_usinghardwareacceleratedvideodecoder)를 조회합니다.
+   미확인 시 실패하며 소프트웨어 fallback은 없습니다.
+4. [작업 스레드](../../apps/macos/src/player.rs)가 한 번에 AU 하나를 제출합니다.
+   [비동기 디코딩](https://developer.apple.com/documentation/videotoolbox/vtdecompressionsessiondecodeframe%28_%3Asamplebuffer%3Aflags%3Aframerefcon%3Ainfoflagsout%3A%29) 콜백에서 CVPixelBuffer를 retain하고
+   VTDecompressionSessionWaitForAsynchronousFrames 이후에만 결과를 읽습니다. 전달한 PTS와 출력 PTS 일치, 두 평면, IOSurface, 크기와 실제 포맷을 검사합니다.
+   호출 간 병렬성보다 수명과 순서를 우선했습니다. 출력 한 장을 덮어쓰고 UI가 보유한 참조와 GPU 처리 중 참조는 별도로 유지됩니다.
+   세션 종료 시 대기, invalidate, release 순으로 정리합니다. 비 IDR 오류 후 다음 IDR까지 기다리고 세션을 다시 엽니다.
+   IDR 오류나 누적 오류 5건이면 중단합니다. 이전 합성 경로의 4장 제한은 VideoToolbox 내부 풀에는 적용되지 않습니다.
+5. GPUI 창은 420f를 surface로 넘깁니다. 화면 밖 비교는 [같은 Metal 백엔드](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_renderer.rs#L662)의 PaintSurface와 render_scene을 씁니다.
+   [MTKView 비교 구현](../../apps/macos/native/metal.m)은 자체 장치에서 CVMetalTextureCache로 Y와 CbCr 텍스처를 만들고 BT.709 변환을 수행합니다.
+   창에서는 중앙 정렬과 비율 유지를 적용하고 같은 셰이더를 화면 밖에서도 사용합니다. 명령 완료까지 원본과 두 CVMetalTexture 참조를 보유합니다.
+   색상 검사 외에는 디코딩된 픽셀을 CPU로 읽지 않습니다. 샘플링과 타깃 쓰기, 요청 범위가 다른 경우의 변환 비용이 있으며 드라이버 내부 복사 횟수는 미측정입니다.
+
+WebRTC 연동 시 RTP 역패킷화와 유실 복구를 파일 파서 앞단과 분리하고 프레임별 미디어 시각을 현재 합성 PTS 자리에 전달합니다.
+지연 시 참조가 필요한 압축 P 프레임을 무작정 버리지 않고 디코딩된 최신 출력만 유지합니다. 참조 손실 시 키 프레임을 요청합니다.

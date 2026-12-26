@@ -14,8 +14,10 @@ With a 60 FPS target, output averaged 46.80 FPS at FHD, 48.50 FPS at QHD and 50.
 Average input was below 60 FPS in all three runs. Mean time from GPU input preparation to output reception exceeded the 5 ms target in each run.
 [Windows hardware tests](docs/testing/README.md) confirmed QHD frame reception and Ctrl+C shutdown. There is no client or host for remote sessions yet.
 
-The [macOS prototype](apps/macos/README.md) tests synthetic FHD and QHD frames and in-window input using GPUI.
-Based on the [measurements](docs/testing/gpui.md), [GPUI adoption is on hold](docs/decisions/0002-gpui.md). The prototype does not decode video or connect remotely.
+The [macOS prototype](apps/macos/README.md) supports synthetic patterns and local H.264 files.
+Both synthetic H.264 and the original Windows NVENC QHD capture were hardware-decoded with VideoToolbox and rendered with Metal on Apple M5.
+Based on the [color and performance tests](docs/testing/videotoolbox.md), we propose [GPUI controls with a separate Metal video renderer](docs/decisions/0003-videotoolbox.md).
+Network playback and remote control are not implemented yet.
 
 ## Features
 
@@ -35,7 +37,7 @@ input back to the host. See the [session design](docs/architecture/README.md).
 
 | Component | Current or planned technology |
 | --- | --- |
-| macOS client | Rust + GPUI 0.3.0 experiment, SwiftUI/AppKit comparison planned |
+| macOS client | Rust, GPUI 0.3.0, VideoToolbox, Metal and an MTKView comparison |
 | Windows host | Rust, Windows Graphics Capture, D3D11 |
 | Video | H.264 via NVIDIA NVENC |
 | Transport | WebRTC |
@@ -72,7 +74,7 @@ is a MacBook Pro M5. On Apple Silicon with stable Rust and Xcode developer tools
 
 1. Define pairing, permissions and a versioned session contract.
 2. Analyze WGC delivery and FPS limiting, then reduce GPU processing time to target sustained 60 FPS at FHD and QHD. Validate 30 FPS mode and long-run stability, and expand automated tests.
-3. Compare color reproduction and presentation cadence with VideoToolbox output, then prototype view-only video and measure capture-to-display latency.
+3. Integrate a separate Metal view in a view-only prototype and measure color reproduction and capture-to-display latency.
 4. Add revocable input control and test disconnect recovery.
 
 ## Security
