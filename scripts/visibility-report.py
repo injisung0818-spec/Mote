@@ -1,6 +1,6 @@
 """전환 자체까지 포함한 합계와 전환 후 안정 구간을 별도로 본다."""
 from bisect import bisect_right
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 from statistics import fmean
 import sys

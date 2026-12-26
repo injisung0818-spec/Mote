@@ -64,7 +64,8 @@ void mote_watch(void) {
                 break;
             }
     }
-    if (!target)
+    // 한 창에서 파일이나 FPS를 바꿔 Player를 다시 만들어도 타이머는 하나만 둔다.
+    if (!target || watched == target)
         return;
     watched = target;
     __weak NSWindow *weakWindow = target;
