@@ -9,6 +9,7 @@
 Mote는 Mac에서 개인용 Windows PC를 낮은 지연 시간으로 조작할 수 있도록 설계 중인 원격 데스크톱 프로젝트입니다.
 현재 저장소에는 설계 문서, 개발 도구와 [Windows 로컬 화면 캡처 진단 도구](apps/windows-host/README.md)가 있습니다.
 진단 도구는 주 모니터의 해상도, 픽셀 포맷, FPS와 프레임 수집 시간을 보고합니다.
+[Windows 성능 진단](docs/testing/host-performance.md)은 고유 WGC 시각과 인코딩 단계를 구분하며 기존 FPS 제한기와 새 방식을 비교합니다. 새 빌드의 RTX 3050 성능은 아직 미검증입니다.
 NVIDIA GeForce RTX 3050에서 NVENC H.264 인코딩과 QHD 파일 저장 및 VLC 재생을 확인했습니다.
 목표 60 FPS에서 실제 출력은 FHD 46.80 FPS, QHD 48.50 FPS, QHD 파일 저장 시 50.53 FPS였습니다.
 세 경우 모두 입력이 60 FPS 미만이었고 GPU 입력 준비부터 출력 수신까지 평균 5 ms 이하 목표도 달성하지 못했습니다.
