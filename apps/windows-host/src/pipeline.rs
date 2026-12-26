@@ -44,7 +44,11 @@ impl Pipeline {
             encoder,
             input,
             output,
-            pacer: Pacer::default(),
+            pacer: if settings.legacy {
+                Pacer::legacy()
+            } else {
+                Pacer::default()
+            },
             fps: settings.fps,
             skipped: 0,
             submit: Timing::default(),

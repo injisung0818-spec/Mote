@@ -5,14 +5,48 @@ use std::{
     time::Duration,
 };
 
-/// WGC 타임스탬프(100 ns)를 목표 FPS의 구간 번호로 변환한다.
+/// 100 ns 단위 PTS에 FPS를 곱해 분수 주기를 보존한다.
 #[derive(Default)]
 pub struct Pacer {
+    next: u128,
+    legacy: Option<Slots>,
+}
+
+impl Pacer {
+    pub fn legacy() -> Self {
+        Self {
+            legacy: Some(Slots::default()),
+            ..Self::default()
+        }
+    }
+
+    pub fn accept(&mut self, pts: u64, fps: u32) -> bool {
+        if let Some(old) = self.legacy.as_mut() {
+            return old.accept(pts, fps);
+        }
+        const PERIOD: u128 = 10_000_000;
+        let time = u128::from(pts) * u128::from(fps);
+        // 최대 1/4 주기의 조기 도착만 허용한다. 늦은 뒤에는 과거 슬롯을 몰아서 보내지 않는다.
+        if time + PERIOD / 4 < self.next {
+            return false;
+        }
+        self.next = if self.next == 0 || time > self.next + PERIOD / 4 {
+            time
+        } else {
+            self.next
+        } + PERIOD;
+        true
+    }
+}
+
+/// #7 비교 경로
+#[derive(Default)]
+struct Slots {
     origin: Option<u64>,
     last: Option<u64>,
 }
 
-impl Pacer {
+impl Slots {
     pub fn accept(&mut self, pts: u64, fps: u32) -> bool {
         let first = *self.origin.get_or_insert(pts);
         // 60 Hz 한 주기는 100 ns 정수로 표현되지 않으므로 경계에서 한 틱의 절삭만 보정한다.

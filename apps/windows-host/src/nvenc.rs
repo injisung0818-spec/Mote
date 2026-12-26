@@ -1,5 +1,5 @@
 //! NVIDIA 어댑터 탐색과 H.264 인코더 초기화. 캡처 전용 경로에서는 호출하지 않는다.
-use crate::options::Settings;
+use crate::options::{Format, Settings};
 use rusty_nvenc::{
     BufferFormat, Codec, Config, D3d11Device, Driver, Encoder, PixelFormat, Preset, RateControl,
     Session, Tuning, abi,
@@ -124,8 +124,13 @@ pub fn open(
     let caps = session.capabilities(Codec::H264)?;
     let format = [PixelFormat::Bgra8, PixelFormat::Nv12]
         .into_iter()
+        .filter(|f| match options.format {
+            Format::Auto => true,
+            Format::Bgra => *f == PixelFormat::Bgra8,
+            Format::Nv12 => *f == PixelFormat::Nv12,
+        })
         .find(|f| caps.input_formats.contains(&BufferFormat(f.to_abi())))
-        .ok_or("NVENC에서 BGRA8과 NV12 입력을 모두 지원하지 않습니다.")?;
+        .ok_or("NVENC에서 요청한 입력 포맷을 지원하지 않습니다.")?;
     let c = config(options, size, format)?;
     if !caps.supports_size(size.0, size.1) || !caps.presets.contains(&c.preset) {
         return Err("지원하지 않는 H.264 해상도 또는 프리셋입니다.".into());

@@ -123,3 +123,41 @@ fn only_writes_explicit_output_and_never_overwrites() {
     assert_eq!(fs::read(&path).unwrap(), FIRST);
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn boundary_jitter_and_stalls_do_not_create_catchup_frames() {
+    for fps in [30, 60] {
+        let mut pacer = Pacer::default();
+        let mut old = Pacer::legacy();
+        let mut baseline = 0;
+        for i in 0..600u64 {
+            let t = 10_000 + i * 10_000_000 / u64::from(fps) + if i % 2 == 0 { 8000 } else { 0 };
+            assert!(pacer.accept(t, fps));
+            assert!(!pacer.accept(t, fps));
+            baseline += u32::from(old.accept(t, fps));
+        }
+        assert_eq!(baseline, 300);
+        assert!(pacer.accept(500_000_000, fps));
+        assert!(!pacer.accept(500_000_010, fps));
+        assert!(!pacer.accept(1, fps));
+    }
+}
+
+#[test]
+fn explicit_benchmark_options() {
+    let o = cli("--primary 1800 --warmup 5 --profile --encode --input nv12 --direct-view --legacy")
+        .unwrap();
+    assert_eq!(o.warmup.as_secs(), 5);
+    assert!(o.profile);
+    let e = o.encode.unwrap();
+    assert!(e.direct_view && e.legacy);
+    assert_eq!(e.format, mote_capture::options::Format::Nv12);
+    for bad in [
+        "--warmup 0",
+        "--profile --profile",
+        "--encode --input x",
+        "--encode --legacy --legacy",
+    ] {
+        assert!(cli(&format!("--primary 1 {bad}")).is_err())
+    }
+}
