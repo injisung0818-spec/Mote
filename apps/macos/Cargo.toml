@@ -6,6 +6,7 @@ publish = false
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { version = "=0.3.0", default-features = false }
+raw-window-handle = "0.6"
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders", "font-kit"] }
 objc2-core-video = "=0.3.2"
 objc2-core-foundation = "=0.3.2"

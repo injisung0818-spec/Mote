@@ -60,3 +60,31 @@ pub fn watch() {
     }
     unsafe { mote_watch() }
 }
+
+impl Metal {
+    pub fn layout(&mut self, window: &gpui::Window, top: f32, bottom: f32) -> Result<bool> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        unsafe extern "C" {
+            fn mote_layout(handle: *mut c_void, parent: *mut c_void, top: f64, bottom: f64) -> i32;
+        }
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return Err("창 핸들 없음");
+        };
+        let RawWindowHandle::AppKit(view) = handle.as_raw() else {
+            return Err("AppKit 뷰 없음");
+        };
+        // 부모 포인터는 이 호출 동안만 빌린다. 창을 소유하거나 별도 이벤트 루프를 돌리지 않는다.
+        match unsafe {
+            mote_layout(
+                self.0.as_ptr(),
+                view.ns_view.as_ptr(),
+                top.into(),
+                bottom.into(),
+            )
+        } {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err("영상 뷰 연결 실패"),
+        }
+    }
+}
