@@ -3,6 +3,9 @@
 use super::*;
 
 pub(super) fn schedule(window: &Window, cx: &Context<Viewer>) {
+    if std::env::var_os("MOTE_WINDOW_TEST").is_some() {
+        return exercise_window(window, cx);
+    }
     cx.spawn_in(window, async move |this, cx| {
         for step in 0..100 {
             cx.background_executor()
@@ -72,6 +75,62 @@ pub(super) fn schedule(window: &Window, cx: &Context<Viewer>) {
                     std::process::exit(1)
                 }
                 Err(_) => return,
+            }
+        }
+    })
+    .detach()
+}
+
+// 일반 화면 갱신을 사용한다. 최소화 중에는 그리기 콜백이 없어도 타이머가 복원을 요청한다.
+fn exercise_window(window: &Window, cx: &Context<Viewer>) {
+    cx.spawn_in(window, async move |this, cx| {
+        for step in 0..=10 {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let ok = this.update_in(cx, |v, window, cx| {
+                let visible = crate::metal::visible();
+                let active = window.is_window_active();
+                let full = window.is_fullscreen();
+                let playing = v.player.as_ref().is_some_and(Player::successful)
+                    && matches!(v.source.frame, Some(Frame::Video(_)));
+                println!(
+                    "창 검사 {step} 가시={visible} 활성={active} 전체={full} 재생={playing} {:?}",
+                    window.viewport_size()
+                );
+                match step {
+                    0 if playing && visible => window.resize(size(px(920.), px(570.))),
+                    1 if playing
+                        && visible
+                        && window.viewport_size() == size(px(920.), px(570.)) =>
+                    {
+                        window.toggle_fullscreen()
+                    }
+                    2 if playing && visible && full => window.toggle_fullscreen(),
+                    3 if playing && visible && !full => window.minimize_window(),
+                    4 if !visible && !active => {
+                        cx.activate(true);
+                        window.activate_window()
+                    }
+                    5 if playing && visible && active => v.control(Control::Rate(0), window, cx),
+                    6 if playing && v.player.as_ref().is_some_and(|p| p.fps == 30) => {
+                        v.control(Control::Rate(1), window, cx)
+                    }
+                    7 if playing && v.player.as_ref().is_some_and(|p| p.fps == 60) => {
+                        v.control(Control::Playback, window, cx)
+                    }
+                    8 | 9 if v.player.is_none() && v.source.frame.is_none() => {}
+                    10 if v.player.is_none() => {
+                        println!("창 검사 통과");
+                        window.remove_window();
+                    }
+                    _ => return false,
+                }
+                true
+            });
+            if !matches!(ok, Ok(true)) {
+                eprintln!("창 검사 실패 {step}");
+                std::process::exit(1);
             }
         }
     })
