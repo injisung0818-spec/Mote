@@ -179,3 +179,30 @@ MOTE_UI_TEST=1 MOTE_WINDOW_TEST=1 MOTE_H264=local/capture.h264 MOTE_FPS=60 targe
 재생 중 창을 세로로 늘리거나 전체 화면으로 전환합니다. 영상이 16:9로 중앙 정렬되고 원형 요소가 늘어나지 않는지,
 검은 여백과 화면 가장자리, 최소화 후 복원 시 최신 장면 및 포커스가 정상인지 확인합니다.
 다른 창으로 1분간 완전히 가린 뒤 복귀하여 제출률과 누락 수 변화를 기록합니다. 화면이나 경로는 공유하지 않습니다.
+
+### 창 가시성 및 메모리 예산 재검사
+
+실제 창 전환을 제어하므로 시험 중 해당 Mac의 창을 조작하지 않습니다. 원본을 포함한 두 장시간 시험에서는 첫 창에 개인 영상이 표시됩니다.
+아래 명령은 저장소 루트에서 실행합니다. 결과 폴더는 매번 새 이름을 사용합니다.
+
+```sh
+cargo build --locked --release -p mote-client
+MOTE_SUITE=visibility caffeinate -di bash scripts/stability-video.sh local/vt/2560-tv.h264 local/vt/2560-tv.h264 local/windows-test
+python3 scripts/visibility-report.py local/windows-test/V-gpui.log
+python3 scripts/visibility-report.py local/windows-test/V-mtk.log
+
+MOTE_TRACE=1 MOTE_OCCLUSION_TEST=hold MOTE_H264=local/vt/2560-tv.h264 MOTE_FPS=60 MOTE_RENDERER=gpui MOTE_SECONDS=76 target/release/mote-client >local/hold-gpui.log 2>local/hold-gpui.trace
+
+MOTE_SUITE=metal caffeinate -di bash scripts/stability-video.sh local/capture.h264 local/vt/2560-tv.h264 local/metal-test
+python3 scripts/summarize-video.py local/metal-test/*.log
+for file in local/metal-test/*.log; do
+  python3 scripts/analyze-stability.py "$file"
+done
+```
+
+[창 상태 분석](../../scripts/visibility-report.py)은 STEP 기준 첫 1.5초 전환을 분리하며 전체 합계에는 포함합니다.
+STATE는 첫 측정 제출 때 타이머를 등록한 뒤 수집합니다. DRAW는 그리기 콜백, DELIVER는 제출 반환 직후 시각입니다.
+MEM은 GPU 완료 후 반납 직전의 번호, 호스트 시각, 장치 할당량, 디코더 버퍼 크기, Y와 CbCr 텍스처 할당량,
+출력 타깃 할당량 순이며 크기는 바이트입니다. 같은 IOSurface를 가리키는 수치를 합산하지 않습니다.
+CALL은 프레임 번호, 콜백 종료 직전 시각, 대기 구간 작업자 CPU ns, 같은 스레드 여부, 동기 대조 여부 순입니다.
+동기 대조는 MOTE_TRACE=1과 MOTE_SYNC_TEST=1을 함께 설정합니다. 실제 재생은 두 변수를 해제합니다.

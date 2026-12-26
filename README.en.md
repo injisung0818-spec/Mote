@@ -16,8 +16,10 @@ Average input was below 60 FPS in all three runs. Mean time from GPU input prepa
 
 The [macOS prototype](apps/macos/README.md) supports synthetic patterns and local H.264 files.
 Both synthetic H.264 and the original Windows NVENC QHD capture were hardware-decoded with VideoToolbox and rendered with Metal on Apple M5.
-Based on the [color and performance tests](docs/testing/videotoolbox.md), we propose [GPUI controls with a separate Metal video renderer](docs/decisions/0003-videotoolbox.md).
-[Three 30-minute window tests](docs/testing/videotoolbox.md) recorded no decode errors. A 105.93 ms delay and a gap in GPUI submissions warrant holding the merge.
+The [preferred architecture](docs/decisions/0003-videotoolbox.md) uses GPUI for controls and input and a separate Metal renderer for video.
+The windows are still separate. Direct GPUI output remains available for comparison.
+Both [30-minute MTKView runs](docs/testing/videotoolbox.md) averaged about 60 submissions per second.
+One 108.435 ms delay on synthetic video requires further investigation.
 Network playback and remote control are not implemented yet.
 
 ## Features
