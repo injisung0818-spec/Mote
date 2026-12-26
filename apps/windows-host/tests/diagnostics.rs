@@ -85,6 +85,9 @@ const NEXT: &[u8] = &[0, 0, 1, 0x41, 9];
 
 fn frame(data: &[u8], pts: u64, keyframe: bool) -> EncodedFrame<'_> {
     EncodedFrame {
+        index: pts.saturating_sub(1) as u32,
+        size: (1920, 1080),
+        ready: std::time::Instant::now(),
         data,
         pts,
         keyframe,
@@ -106,7 +109,9 @@ fn checks_headers_and_monotonic_pts() {
     }
     assert!(output.push(frame(FIRST, 1, false)).is_err());
     output.push(frame(FIRST, 1, true)).unwrap();
-    assert!(output.push(frame(NEXT, 1, false)).is_err());
+    let mut duplicate = frame(NEXT, 1, false);
+    duplicate.index = 1;
+    assert!(output.push(duplicate).is_err());
     output.push(frame(NEXT, 2, false)).unwrap();
     assert_eq!((output.frames, output.idrs), (2, 1));
     output.finish().unwrap();
@@ -185,4 +190,18 @@ fn fractional_refresh_and_double_rate_do_not_duplicate() {
             .count();
         assert!((count as i32 - 100 * fps as i32).abs() <= 5);
     }
+}
+
+#[test]
+fn rejects_reordered_or_resized_au_before_consumption() {
+    let mut output = Output::default();
+    output.push(frame(FIRST, 1, true)).unwrap();
+    let mut wrong = frame(NEXT, 2, false);
+    wrong.index = 2;
+    assert!(output.push(wrong).is_err());
+    let mut resized = frame(NEXT, 2, false);
+    resized.size = (2560, 1440);
+    assert!(output.push(resized).is_err());
+    assert_eq!(output.frames, 1);
+    output.push(frame(NEXT, 2, false)).unwrap();
 }

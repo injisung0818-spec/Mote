@@ -60,6 +60,10 @@ impl Slots {
 
 /// 압축 데이터의 수명은 소비자가 반환할 때까지다. PTS 단위는 100 ns다.
 pub struct EncodedFrame<'a> {
+    pub index: u32,
+    pub size: (u32, u32),
+    /// 호스트에서 출력 버퍼를 빌린 단조 시각. 전송용 PTS와 구분한다.
+    pub ready: std::time::Instant,
     pub data: &'a [u8],
     pub pts: u64,
     pub keyframe: bool,
@@ -69,6 +73,7 @@ pub struct EncodedFrame<'a> {
 pub struct Output {
     file: Option<File>,
     last_pts: Option<u64>,
+    size: Option<(u32, u32)>,
     pub bytes: u64,
     pub frames: u64,
     pub idrs: u64,
@@ -85,6 +90,10 @@ impl Output {
 
     pub fn push(&mut self, frame: EncodedFrame<'_>) -> io::Result<()> {
         let invalid = io::Error::other;
+        if u64::from(frame.index) != self.frames || self.size.is_some_and(|size| size != frame.size)
+        {
+            return Err(invalid("출력 순서 또는 해상도가 변경되었습니다."));
+        }
         if self.last_pts.is_some_and(|pts| frame.pts <= pts) {
             return Err(invalid("출력 타임스탬프가 증가하지 않습니다."));
         }
@@ -131,6 +140,7 @@ impl Output {
         self.bytes += frame.data.len() as u64;
         self.frames += 1;
         self.idrs += u64::from(idr);
+        self.size = Some(frame.size);
         self.last_pts = Some(frame.pts);
         Ok(())
     }

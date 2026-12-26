@@ -18,6 +18,7 @@ pub struct Pipeline {
     input: Input,
     output: Output,
     pacer: Pacer,
+    size: (u32, u32),
     fps: u32,
     skipped: u64,
     profile: bool,
@@ -78,6 +79,7 @@ impl Pipeline {
             } else {
                 Pacer::default()
             },
+            size: target,
             fps: settings.fps,
             skipped: 0,
             profile,
@@ -141,11 +143,18 @@ impl Pipeline {
             .encoder
             .receive_packet_with(|packet| {
                 let acquired = Instant::now();
-                let result = self.output.push(EncodedFrame {
-                    data: packet.data,
-                    pts: packet.pts,
-                    keyframe: packet.keyframe,
-                });
+                let result = if packet.pts != pts {
+                    Err(std::io::Error::other("입출력 PTS 불일치"))
+                } else {
+                    self.output.push(EncodedFrame {
+                        index: packet.frame_index,
+                        size: self.size,
+                        ready: acquired,
+                        data: packet.data,
+                        pts: packet.pts,
+                        keyframe: packet.keyframe,
+                    })
+                };
                 (acquired, Instant::now(), result)
             })
             .map_err(|e| format!("NVENC 출력 수신 실패: {e}"))?
