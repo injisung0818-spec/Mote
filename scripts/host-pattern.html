@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Mote · 동적 화면 진단</title>
+<style>
+body{margin:0;background:#101b30;color:#ecfaff;font:2.5vw system-ui;overflow:hidden}
+canvas{width:100vw;height:100vh;display:block}
+section{position:fixed;top:6%;left:5%;padding:2vw 3vw;background:#101b30ed;border-radius:1vw}
+strong{display:block;font:600 5vw system-ui;color:#73e4d0}small{font-size:1.35vw}
+</style>
+<canvas></canvas>
+<section>Mote · 동적 화면 시험<strong>준비 중</strong><small>F11 전체 화면 · 브라우저 갱신 요청 기준 · 물리적 표시율은 별도 확인</small></section>
+<script>
+const canvas = document.querySelector('canvas')
+const ctx = canvas.getContext('2d', {alpha:false})
+const label = document.querySelector('strong')
+let start, last, total, count
+function reset() {
+  canvas.width = Math.round(innerWidth * devicePixelRatio)
+  canvas.height = Math.round(innerHeight * devicePixelRatio)
+  start = last = undefined
+  count = total = 0
+}
+function draw(t) {
+  if (start === undefined) start = last = t
+  else { count++; total++ }
+  const {width:w,height:h} = canvas
+  ctx.fillStyle = '#101b30'
+  ctx.fillRect(0,0,w,h)
+  for(let y=0; y<12; y++){
+    ctx.fillStyle = ['#315792','#3c92aa','#73e4d0'][y%3]
+    const step=w/8, offset=((t/1700+y/9)*(y%2 ? 1 : -1))%1
+    for(let i=-1;i<=9;i++)ctx.fillRect((i+offset)*step,y*h/12,step*0.53,h/14)
+  }
+  if(t-last>=1000){
+    label.textContent = (count*1000/(t-last)).toFixed(2)+' FPS · 평균 '+(total*1000/(t-start)).toFixed(2)
+    last=t; count=0
+  }
+  requestAnimationFrame(draw)
+}
+addEventListener('resize', reset)
+document.addEventListener('visibilitychange', reset)
+reset()
+requestAnimationFrame(draw)
+</script>
+</html>
