@@ -270,6 +270,8 @@ impl Viewer {
         }
     }
     fn control(&mut self, action: Control, window: &mut Window, cx: &mut Context<Self>) {
+        // 키보드나 자동 시험에서도 새 세대의 알림 수신기를 다음 렌더에서 연결한다.
+        cx.notify();
         self.input.reset();
         if action == Control::Details {
             self.details = !self.details;
@@ -480,7 +482,6 @@ impl Viewer {
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.control(action, window, cx);
-                cx.notify();
             }))
     }
 }
@@ -612,6 +613,12 @@ impl Render for Viewer {
                     cx.notify()
                 }
             }))
+            .on_mouse_exit(cx.listener(|this, _, _, cx| {
+                this.input.update(None);
+                if this.details {
+                    cx.notify()
+                }
+            }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
                 if this.locate(e.position, window) {
                     this.events[3] += 1;
@@ -653,6 +660,21 @@ impl Render for Viewer {
                     cx.notify()
                 }
             }));
+        let label = if self.bench {
+            "측정 중 · 미연결"
+        } else if self.failure.is_some() {
+            "재생 오류"
+        } else if playing && self.source.frame.is_none() {
+            "로딩 중"
+        } else if playing {
+            "로컬 재생"
+        } else if file {
+            "재생 종료"
+        } else if self.pattern {
+            "합성 패턴"
+        } else {
+            "로컬 · 대기"
+        };
         root.child(
                 div()
                     .flex()
@@ -672,23 +694,7 @@ impl Render for Viewer {
                             .ml_3()
                             .flex_1()
                             .text_color(rgb(0xa7cec4))
-                            .child(if self.bench {
-                                "측정 중 · 미연결"
-                            } else {
-                                if self.failure.is_some() {
-                                    "재생 오류"
-                                } else if playing && self.source.frame.is_none() {
-                                    "로딩 중"
-                                } else if playing {
-                                    "로컬 재생"
-                                } else if file {
-                                    "재생 종료"
-                                } else if self.pattern {
-                                    "합성 패턴"
-                                } else {
-                                    "로컬 · 대기"
-                                }
-                            }),
+                            .child(label),
                     )
                     .child(self.button("파일 열기", false, Control::Open, cx))
                     .child(self.button("합성", self.pattern && !file, Control::Pattern, cx))
