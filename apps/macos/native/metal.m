@@ -30,6 +30,7 @@ static NSString *const shader =
     bool trace;
     int64_t frame;
     double submitted, lastSample;
+    NSUInteger targetBytes;
 }
 @end
 
@@ -78,6 +79,8 @@ static NSString *const shader =
     }
     double textured = trace ? CACurrentMediaTime() : 0;
     id<MTLTexture> dst = pass.colorAttachments[0].texture;
+    if (trace)
+        targetBytes = dst.allocatedSize;
     double scale = MIN((double)dst.width / w, (double)dst.height / h);
     id<MTLCommandBuffer> cmd = [queue commandBuffer];
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
@@ -249,11 +252,12 @@ double mote_wait(void *handle, uint8_t *rgb) {
         if (m->trace && CACurrentMediaTime() - m->lastSample >= 1) {
             m->lastSample = CACurrentMediaTime();
             // GPU 완료 후 현재 프레임을 반납하기 직전의 논리적 할당량이다.
-            fprintf(stderr, "MEM %lld %.6f %lu %zu %lu %lu\n", m->frame, m->lastSample,
+            fprintf(stderr, "MEM %lld %.6f %lu %zu %lu %lu %lu\n", m->frame, m->lastSample,
                     (unsigned long)m->queue.device.currentAllocatedSize,
                     CVPixelBufferGetDataSize(m->input),
                     (unsigned long)CVMetalTextureGetTexture(m->planes[0]).allocatedSize,
-                    (unsigned long)CVMetalTextureGetTexture(m->planes[1]).allocatedSize);
+                    (unsigned long)CVMetalTextureGetTexture(m->planes[1]).allocatedSize,
+                    (unsigned long)m->targetBytes);
         }
         [m releaseFrame];
         return time;
