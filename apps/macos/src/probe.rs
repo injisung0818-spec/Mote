@@ -94,7 +94,7 @@ pub fn run() -> Result<()> {
             (measured, cmd.GPUEndTime() - cmd.GPUStartTime())
         } else {
             let m = metal.as_mut().ok_or("MTK 없음")?;
-            m.submit(&p.buffer, false)?;
+            m.submit(&p.buffer, false, p.index)?;
             (player.submit(&p, start), m.wait(None)?)
         };
         if measured {
@@ -133,7 +133,7 @@ pub fn colors() -> Result<()> {
                 if pixel == FULL { "f" } else { "v" },
                 buffer.bars()?
             );
-            metal.submit(&buffer, true)?;
+            metal.submit(&buffer, true, -1)?;
             let mut rgb = [[0; 3]; 8];
             metal.wait(Some(&mut rgb))?;
             println!("mtk {rgb:?}");
@@ -186,7 +186,7 @@ pub fn compare(path: &std::path::Path) -> Result<()> {
         let image = renderer
             .render_scene_to_image(&scene, extent)
             .map_err(|_| "GPUI 표본 실패")?;
-        metal.submit(&buffer, true)?;
+        metal.submit(&buffer, true, -1)?;
         let mut rgb = [[0; 3]; 8];
         metal.wait(Some(&mut rgb))?;
         for (n, [y, u, v]) in buffer.interpolated()?.into_iter().enumerate() {

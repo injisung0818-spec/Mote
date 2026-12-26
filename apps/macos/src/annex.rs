@@ -43,7 +43,12 @@ pub fn load(path: &Path) -> Result<Vec<Unit>> {
         .read_to_end(&mut data)
         .map_err(|_| "읽기 실패")?;
     // 외부 RBSP 판독기가 손상된 헤더에서 예외를 내더라도 재생 작업을 오류로 끝낸다.
-    std::panic::catch_unwind(|| parse(&data)).map_err(|_| "손상된 스트림")?
+    let start = std::time::Instant::now();
+    let result = std::panic::catch_unwind(|| parse(&data)).map_err(|_| "손상된 스트림")?;
+    if std::env::var_os("MOTE_TRACE").is_some() {
+        println!("PARSE {}", start.elapsed().as_nanos());
+    }
+    result
 }
 
 fn config(sps: &[u8], pps: &[u8]) -> Result<Config> {

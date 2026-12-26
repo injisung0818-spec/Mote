@@ -27,6 +27,9 @@ static NSString *const shader =
     id<MTLRenderPipelineState> pipeline;
     MTKView *view;
     NSWindow *window;
+    bool trace;
+    int64_t frame;
+    double submitted;
 }
 @end
 
@@ -61,6 +64,7 @@ static NSString *const shader =
         [self encode:pass drawable:drawable];
 }
 - (void)encode:(MTLRenderPassDescriptor *)pass drawable:(id<CAMetalDrawable>)drawable {
+    double start = trace ? CACurrentMediaTime() : 0;
     size_t w = CVPixelBufferGetWidth(input), h = CVPixelBufferGetHeight(input);
     for (int i = 0; i < 2; i++) {
         CVReturn r = CVMetalTextureCacheCreateTextureFromImage(
@@ -70,6 +74,7 @@ static NSString *const shader =
         if (r || !planes[i] || !CVMetalTextureGetTexture(planes[i]))
             return;
     }
+    double textured = trace ? CACurrentMediaTime() : 0;
     id<MTLTexture> dst = pass.colorAttachments[0].texture;
     double scale = MIN((double)dst.width / w, (double)dst.height / h);
     id<MTLCommandBuffer> cmd = [queue commandBuffer];
@@ -86,16 +91,30 @@ static NSString *const shader =
         [enc setFragmentTexture:CVMetalTextureGetTexture(planes[i]) atIndex:i];
     [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     [enc endEncoding];
-    if (drawable)
+    if (drawable) {
+        if (trace) {
+            // 지연된 콜백은 번호만 복사한다. 뷰와 명령 버퍼를 캡처하지 않는다.
+            int64_t number = frame;
+            [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+                fprintf(stderr, "DISPLAY %lld %.9f\n", number, shown.presentedTime);
+            }];
+        }
         [cmd presentDrawable:drawable];
+    }
+    if (trace)
+        submitted = CACurrentMediaTime();
     [cmd commit];
     command = cmd;
+    if (trace)
+        fprintf(stderr, "METAL %lld %.9f %.9f %.9f %.9f\n", frame, start, textured, submitted,
+                CACurrentMediaTime());
 }
 @end
 
 void *mote_metal_new(bool visible) {
     @autoreleasepool {
         MoteMetal *m = [MoteMetal new];
+        m->trace = getenv("MOTE_TRACE") != NULL;
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         if (!dev || CVMetalTextureCacheCreate(NULL, NULL, dev, NULL, &m->cache))
             return NULL;
@@ -158,11 +177,12 @@ bool mote_events(void *handle) {
     }
 }
 
-bool mote_submit(void *handle, CVPixelBufferRef buffer, bool readback) {
+bool mote_submit(void *handle, CVPixelBufferRef buffer, bool readback, int64_t frame) {
     @autoreleasepool {
         MoteMetal *m = (__bridge MoteMetal *)handle;
         if (m->input || CVPixelBufferGetPlaneCount(buffer) != 2)
             return false;
+        m->frame = frame;
         m->input = CVPixelBufferRetain(buffer);
         if (m->view) {
             [m->view draw];
@@ -209,6 +229,9 @@ double mote_wait(void *handle, uint8_t *rgb) {
                     rgb[i * 3 + j] = bgra[2 - j];
             }
         }
+        if (m->trace)
+            fprintf(stderr, "GPU %lld %.9f %.9f %.9f\n", m->frame, m->command.GPUStartTime,
+                    m->command.GPUEndTime, CACurrentMediaTime());
         [m releaseFrame];
         return time;
     }
@@ -217,5 +240,17 @@ void mote_metal_free(void *handle) {
     @autoreleasepool {
         MoteMetal *m = (__bridge_transfer MoteMetal *)handle;
         [m->window close];
+    }
+}
+
+// 실제 창 진단에서만 메인 스레드로 호출한다. 다른 앱의 창은 열거하지 않는다.
+bool mote_window_visible(void) {
+    @autoreleasepool {
+        for (NSWindow *window in NSApp.windows)
+            if (window.visible && !window.miniaturized &&
+                (window.occlusionState & NSWindowOcclusionStateVisible) &&
+                window.contentView.bounds.size.width >= 320)
+                return true;
+        return false;
     }
 }

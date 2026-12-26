@@ -15,6 +15,7 @@ use std::{
 };
 
 pub struct Picture {
+    pub index: i64,
     pub buffer: Buffer,
     start: Instant,
     pub ready: Instant,
@@ -70,6 +71,8 @@ pub struct Player {
     worker: Option<thread::JoinHandle<()>>,
     prep: Samples,
     total: Samples,
+    trace: bool,
+    visibility: Option<Instant>,
     pub callbacks: usize,
     pub path: PathBuf,
     pub fps: i32,
@@ -78,7 +81,10 @@ pub struct Player {
 }
 impl Player {
     pub fn new(path: PathBuf, fps: i32, pixel: u32, seconds: Option<u64>, repeat: bool) -> Self {
+        let trace = std::env::var_os("MOTE_TRACE").is_some();
         let mut p = Self {
+            trace,
+            visibility: None,
             shared: Default::default(),
             stop: Default::default(),
             repeat: Arc::new(AtomicBool::new(repeat)),
@@ -116,7 +122,7 @@ impl Player {
                 shared.lock().unwrap().clock = Some(begin);
                 println!("START {:.3} fps={fps} warm={warm}", epoch() + warm as f64);
                 loop {
-                    for u in &units {
+                    for (offset, u) in units.iter().enumerate() {
                         if stop.load(Ordering::Acquire) {
                             return Ok(());
                         }
@@ -131,13 +137,19 @@ impl Player {
                             continue;
                         }
                         if decoder.as_ref().is_none_or(|d| d.config != u.config) {
+                            let session = Instant::now();
                             decoder = Some(Decoder::open(&u.config, pixel)?);
                             shared.lock().unwrap().sessions += 1;
+                            if trace {
+                                println!("SESSION {index} {}", session.elapsed().as_nanos());
+                            }
                         }
                         let start = Instant::now();
                         let result = decoder.as_mut().ok_or("세션 없음")?.decode(u, index, fps);
                         let ready = Instant::now();
                         let mut s = shared.lock().unwrap();
+                        let locked = Instant::now();
+                        let occupied = s.latest.is_some();
                         let measured = start >= begin;
                         if measured {
                             s.requests += 1
@@ -151,6 +163,7 @@ impl Player {
                                 }
                                 if s.latest
                                     .replace(Picture {
+                                        index,
                                         buffer,
                                         start,
                                         ready,
@@ -160,6 +173,21 @@ impl Player {
                                     s.skips += 1
                                 }
                                 s.queue_peak = 1;
+                                if trace {
+                                    let sessions = s.sessions;
+                                    drop(s);
+                                    // 파일 경로나 화상 대신 단조 시계의 구간(ns)과 프레임 상태만 기록한다.
+                                    println!(
+                                        "FRAME {index} {offset} {sessions} {} {} {:.6} {} {} {} {}",
+                                        u8::from(measured),
+                                        u8::from(occupied),
+                                        epoch(),
+                                        (start - deadline).as_nanos(),
+                                        (ready - start).as_nanos(),
+                                        (locked - ready).as_nanos(),
+                                        locked.elapsed().as_nanos()
+                                    );
+                                }
                             }
                             Err(e) => {
                                 s.errors += 1;
@@ -196,6 +224,22 @@ impl Player {
             .clock
             .is_some_and(|begin| p.start >= begin)
         {
+            if self.trace {
+                if self
+                    .visibility
+                    .is_none_or(|v| now.duration_since(v).as_secs() >= 1)
+                {
+                    self.visibility = Some(now);
+                    println!("VISIBLE {} {}", p.index, u8::from(crate::metal::visible()));
+                }
+                println!(
+                    "VIEW {} {} {} {}",
+                    p.index,
+                    (started - p.ready).as_nanos(),
+                    (now - started).as_nanos(),
+                    (now - p.ready).as_nanos()
+                );
+            }
             self.prep.add(now - started);
             self.total.add(now - p.start);
             return true;

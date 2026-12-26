@@ -5,7 +5,7 @@ use std::{ffi::c_void, ptr::NonNull};
 
 unsafe extern "C" {
     fn mote_metal_new(visible: bool) -> *mut c_void;
-    fn mote_submit(handle: *mut c_void, input: &CVPixelBuffer, readback: bool) -> bool;
+    fn mote_submit(handle: *mut c_void, input: &CVPixelBuffer, readback: bool, frame: i64) -> bool;
     fn mote_events(handle: *mut c_void) -> bool;
     fn mote_wait(handle: *mut c_void, rgb: *mut u8) -> f64;
     fn mote_metal_free(handle: *mut c_void);
@@ -20,8 +20,8 @@ impl Metal {
     pub fn events(&self) -> bool {
         unsafe { mote_events(self.0.as_ptr()) }
     }
-    pub fn submit(&mut self, buffer: &Buffer, readback: bool) -> Result<()> {
-        if !unsafe { mote_submit(self.0.as_ptr(), &buffer.0, readback) } {
+    pub fn submit(&mut self, buffer: &Buffer, readback: bool, frame: i64) -> Result<()> {
+        if !unsafe { mote_submit(self.0.as_ptr(), &buffer.0, readback, frame) } {
             return Err("MTK 제출 실패");
         }
         Ok(())
@@ -39,4 +39,12 @@ impl Drop for Metal {
     fn drop(&mut self) {
         unsafe { mote_metal_free(self.0.as_ptr()) }
     }
+}
+
+// 실제 창의 제출 루프는 AppKit 메인 스레드에서 실행된다.
+pub fn visible() -> bool {
+    unsafe extern "C" {
+        fn mote_window_visible() -> bool;
+    }
+    unsafe { mote_window_visible() }
 }
