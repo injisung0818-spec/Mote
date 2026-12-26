@@ -165,7 +165,7 @@ void *mote_metal_new(bool visible) {
     }
 }
 
-bool mote_events(void *handle) {
+int32_t mote_events(void *handle) {
     @autoreleasepool {
         MoteMetal *m = (__bridge MoteMetal *)handle;
         if (!m->window)
@@ -178,7 +178,12 @@ bool mote_events(void *handle) {
             [NSApp sendEvent:event];
         }
         [NSApp updateWindows];
-        return m->window.visible;
+        // 최소화 중에도 AppKit 이벤트를 계속 받아야 복원할 수 있다.
+        if (m->window.miniaturized)
+            return 2;
+        if (!m->window.visible)
+            return 0;
+        return (m->window.occlusionState & NSWindowOcclusionStateVisible) ? 1 : 2;
     }
 }
 

@@ -6,7 +6,7 @@ use std::{ffi::c_void, ptr::NonNull};
 unsafe extern "C" {
     fn mote_metal_new(visible: bool) -> *mut c_void;
     fn mote_submit(handle: *mut c_void, input: &CVPixelBuffer, readback: bool, frame: i64) -> bool;
-    fn mote_events(handle: *mut c_void) -> bool;
+    fn mote_events(handle: *mut c_void) -> i32;
     fn mote_wait(handle: *mut c_void, rgb: *mut u8) -> f64;
     fn mote_metal_free(handle: *mut c_void);
 }
@@ -17,8 +17,12 @@ impl Metal {
             .map(Self)
             .ok_or("MTK 초기화 실패")
     }
-    pub fn events(&self) -> bool {
-        unsafe { mote_events(self.0.as_ptr()) }
+    pub fn can_draw(&self) -> Result<bool> {
+        match unsafe { mote_events(self.0.as_ptr()) } {
+            1 => Ok(true),
+            2 => Ok(false),
+            _ => Err("창 닫힘"),
+        }
     }
     pub fn submit(&mut self, buffer: &Buffer, readback: bool, frame: i64) -> Result<()> {
         if !unsafe { mote_submit(self.0.as_ptr(), &buffer.0, readback, frame) } {

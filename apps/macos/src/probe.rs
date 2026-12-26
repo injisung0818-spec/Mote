@@ -70,8 +70,14 @@ pub fn run() -> Result<()> {
     let mut player = Player::new(path.into(), fps, pixel, Some(seconds), true);
     let mut heartbeat = Instant::now();
     loop {
-        if metal.as_ref().is_some_and(|v| !v.events()) {
-            return Err("창 닫힘");
+        if let Some(m) = metal.as_ref()
+            && !m.can_draw()?
+        {
+            if player.finish_hidden() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(8));
+            continue;
         }
         let Some(p) = player.take() else {
             if player.finished() {

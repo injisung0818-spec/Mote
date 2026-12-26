@@ -212,6 +212,19 @@ impl Player {
         }));
         p
     }
+    // 제한 시간 종료가 가림과 겹쳐도 복원을 무한 대기하지 않는다.
+    pub fn finish_hidden(&self) -> bool {
+        let mut s = self.shared.lock().unwrap();
+        if !s.eof {
+            return false;
+        }
+        if let Some(p) = s.latest.take()
+            && s.clock.is_some_and(|begin| p.start >= begin)
+        {
+            s.skips += 1;
+        }
+        true
+    }
     pub fn take(&self) -> Option<Picture> {
         self.shared.lock().unwrap().latest.take()
     }
@@ -378,5 +391,20 @@ mod tests {
         assert!(player.take().is_some());
         assert!(player.take().is_none());
         assert!(player.finished());
+    }
+
+    #[test]
+    #[ignore = "Apple 하드웨어와 로컬 합성 영상 필요"]
+    fn hidden_eof_accounts_last_slot_once() {
+        let player = Player::new(fixture("1920-tv.h264"), 60, FULL, None, false);
+        let timeout = Instant::now() + Duration::from_secs(10);
+        while !player.finish_hidden() {
+            assert!(Instant::now() < timeout);
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(player.successful());
+        assert!(player.finish_hidden());
+        assert!(player.finished());
+        assert_eq!(player.shared.lock().unwrap().skips, 120);
     }
 }
