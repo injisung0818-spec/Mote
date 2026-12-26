@@ -4,7 +4,7 @@ on:
     branches: [main]
   push:
     # 실기 검증 브랜치도 PR 생성 전에 검사한다.
-    branches: [main, 'feature/*-nvenc-h264', 'feature/*-gpui-spike']
+    branches: [main, 'feature/*-nvenc-h264', 'feature/*-gpui-spike', 'feature/*-videotoolbox-h264']
 
 permissions:
   contents: read

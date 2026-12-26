@@ -107,3 +107,52 @@ B에서 [CVMetalTextureCacheCreateTextureFromImage](https://developer.apple.com/
 [프래그먼트 셰이더](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/shaders.metal#L953)는 YCbCr을 고정 행렬로 RGB로 변환합니다.
 BT.709 등 원본 색 정보와의 일치 여부, 디코더 자체 변환 비용과 별도 GPU 변환 시 장치 및 완료 동기화를 검증해야 합니다.
 이번 실험은 디코더와 네트워크를 포함하지 않습니다.
+
+## 로컬 H.264 재생 실험
+
+위 연결 가설의 후속 작업으로 [Issue #12](https://github.com/injisung0818-spec/Mote/issues/12)에서 다음 경로를 구현했습니다.
+
+1. [Annex B 파서](../../apps/macos/src/annex.rs)가 3·4바이트 시작 코드를 분리하고 SPS와 PPS를 읽습니다.
+   AUD·SEI는 다음 영상 앞에 보존합니다. 순차 I/P에 한해 first_mb_in_slice가 0이면 새 AU를 시작하고 증가하는 나머지 슬라이스를 결합합니다.
+   IDR 이전은 버리고 변경된 파라미터는 다음 IDR에서 활성화합니다. 동일한 SPS/PPS 반복은 세션을 유지합니다.
+   파라미터 한 쌍만 활성화하며 B 프레임, 필드 영상, FMO, 임의 슬라이스 순서와 다중 프로그램은 지원하지 않습니다.
+   프레임 경계 전체를 판정하는 범용 H.264 파서는 아닙니다. 정상 헤더 뒤의 손실은 디코더가 은폐할 수 있습니다.
+2. NAL마다 4바이트 big-endian 길이를 붙여 AVCC 샘플을 만듭니다. 파일 128 MiB, 10만 NAL, 18,000 AU, AU당 8 MiB,
+   파라미터 각각 65,535바이트 및 누적 8 MiB로 한정합니다. 압축 데이터를 파일 단위로 읽어 변환 중 원본과 출력이 공존합니다.
+3. [디코더](../../apps/macos/src/decoder.rs)는 [Apple SDK 브리지](../../apps/macos/native/video.m)에서
+   CMVideoFormatDescriptionCreateFromH264ParameterSets로 포맷을 생성하고 CMBlockBuffer에 압축 데이터를 한 번 복사해 CMSampleBuffer를 구성합니다.
+   VTDecompressionSessionCreate에 하드웨어 필수 조건을 전달하고 첫 콜백 후
+   [UsingHardwareAcceleratedVideoDecoder](https://developer.apple.com/documentation/videotoolbox/kvtdecompressionpropertykey_usinghardwareacceleratedvideodecoder)를 조회합니다.
+   미확인 시 실패하며 소프트웨어 fallback은 없습니다.
+4. [작업 스레드](../../apps/macos/src/player.rs)가 한 번에 AU 하나를 제출합니다.
+   [비동기 디코딩](https://developer.apple.com/documentation/videotoolbox/vtdecompressionsessiondecodeframe%28_%3Asamplebuffer%3Aflags%3Aframerefcon%3Ainfoflagsout%3A%29) 콜백에서 CVPixelBuffer를 retain하고
+   VTDecompressionSessionWaitForAsynchronousFrames 이후에만 결과를 읽습니다. 전달한 PTS와 출력 PTS 일치, 두 평면, IOSurface, 크기와 실제 포맷을 검사합니다.
+   호출 간 병렬성보다 수명과 순서를 우선했습니다. 출력 한 장을 덮어쓰고 UI가 보유한 참조와 GPU 처리 중 참조는 별도로 유지됩니다.
+   세션 종료 시 대기, invalidate, release 순으로 정리합니다. 비 IDR 오류 후 다음 IDR까지 기다리고 세션을 다시 엽니다.
+   IDR 오류나 누적 오류 5건이면 중단합니다. 이전 합성 경로의 4장 제한은 VideoToolbox 내부 풀에는 적용되지 않습니다.
+5. GPUI 창은 420f를 surface로 넘깁니다. 화면 밖 비교는 [같은 Metal 백엔드](https://github.com/zed-industries/gpui/blob/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui_platform_apple/src/metal_renderer.rs#L662)의 PaintSurface와 render_scene을 씁니다.
+   [MTKView 비교 구현](../../apps/macos/native/metal.m)은 자체 장치에서 CVMetalTextureCache로 Y와 CbCr 텍스처를 만들고 BT.709 변환을 수행합니다.
+   창에서는 중앙 정렬과 비율 유지를 적용하고 같은 셰이더를 화면 밖에서도 사용합니다. 명령 완료까지 원본과 두 CVMetalTexture 참조를 보유합니다.
+   색상 검사 외에는 디코딩된 픽셀을 CPU로 읽지 않습니다. 샘플링과 타깃 쓰기, 요청 범위가 다른 경우의 변환 비용이 있으며 드라이버 내부 복사 횟수는 미측정입니다.
+
+WebRTC 연동 시 RTP 역패킷화와 유실 복구를 파일 파서 앞단과 분리하고 프레임별 미디어 시각을 현재 합성 PTS 자리에 전달합니다.
+지연 시 참조가 필요한 압축 P 프레임을 무작정 버리지 않고 디코딩된 최신 출력만 유지합니다. 참조 손실 시 키 프레임을 요청합니다.
+
+### PR #13 수명과 동기화 검토
+
+- Rust의 Decoder와 Metal은 소유 핸들을 복제하지 않습니다. Decoder는 작업자 한 곳에서만 사용합니다.
+  슬라이스 포인터는 포맷 생성 또는 압축 데이터 복사 호출 중에만 유효합니다. 콜백 컨텍스트는 힙의 Decoder이며
+  Objective-C 콜백이 Rust 함수를 호출하지 않아 콜백에서 Rust panic이 전파되는 경로가 없습니다.
+- 단일 AU 요청과 비동기 완료 대기를 직렬화합니다. 콜백은 성공한 출력 한 장을 retain하며 대기 성공 후에만
+  출력 참조를 Rust로 이전하고 C 슬롯을 비웁니다. 실패 시 호출자는 해당 세션을 재사용하지 않습니다.
+  종료 시 대기와 무효화 이후 세션, 포맷, 미이전 버퍼와 컨텍스트를 정리합니다. 샘플과 블록은 오류 경로에서도 해제합니다.
+- Rust의 Buffer는 완료된 버퍼를 읽기 전용으로 이동할 때만 Send를 사용합니다. UI가 들고 있는 참조는 작업자 슬롯과 별개입니다.
+  교체 시 이전 참조를 반납합니다. 정지 시 작업자를 join하고 화면 참조를 비웁니다. EOF는 마지막 장을 의도적으로 보유합니다.
+  색 검사에서만 잠근 두 평면의 주소와 행 크기를 확인하고 읽은 후 잠금을 풉니다. 기존 합성 풀은 새로 빌린 버퍼에만 씁니다.
+- MTKView는 메인 스레드에서 제출합니다. CVMetalTextureCache는 뷰당 하나이며 새 입력의 두 평면 래퍼와 원본은
+  MTLCommandBuffer 완료 확인까지 유지합니다. MTLTexture는 래퍼에서 빌리며 별도 소유 참조로 해제하지 않습니다.
+  실패 도중 생성된 평면도 Metal 핸들 파기 시 정리합니다. 표시 콜백은 번호만 복사하며 뷰나 Rust 포인터를 보유하지 않습니다.
+  생성과 프레임 처리에 autoreleasepool을 적용하고 창의 자동 해제를 끈 상태에서 브리지 소유권을 한 번 반환합니다.
+- GPUI 0.3.0의 MetalRenderer는 surface_textures를 완료 핸들러가 소유하도록 합니다. 일반 창의 명령 버퍼는 공개되지 않아
+  완료 수나 실제 캐시 내부 참조 수는 미측정입니다. VideoToolbox 내부 풀과 합성 패턴용 CVPixelBufferPool도 구분합니다.
+  관측한 객체 수는 retain 횟수가 아닙니다. 매 프레임 캐시를 비우는 변경은 하지 않았습니다.

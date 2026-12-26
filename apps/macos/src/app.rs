@@ -1,9 +1,12 @@
+#[path = "ui_test.rs"]
+mod ui_test;
+use crate::{decoder::FULL, player::Player};
 use crate::{
     diagnostics::{Stats, epoch},
     render::{Frame, Source},
 };
 use gpui::{prelude::*, *};
-use std::time::Instant;
+use std::{path::PathBuf, sync::atomic::Ordering, time::Instant};
 
 pub fn run() {
     gpui_platform::application().run(|cx| {
@@ -12,7 +15,7 @@ pub fn run() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(720.), px(360.))),
+                window_min_size: Some(size(px(860.), px(360.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Mote".into()),
                     ..Default::default()
@@ -36,7 +39,21 @@ fn normalize(w: f32, h: f32, x: f32, y: f32) -> Option<(f32, f32)> {
     let v = (y - TOP - (h - TOP - FOOT - height) / 2.) / height;
     ((0.0..=1.).contains(&u) && (0.0..=1.).contains(&v)).then_some((u, v))
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Control {
+    Open,
+    Pattern,
+    Playback,
+    Repeat,
+    Resolution(usize),
+    Rate(usize),
+    Details,
+}
 struct Viewer {
+    path: Option<PathBuf>,
+    repeat: bool,
+    generation: u64,
+    player: Option<crate::player::Player>,
     focus: FocusHandle,
     mode: usize,
     image: bool,
@@ -51,6 +68,9 @@ struct Viewer {
 impl Viewer {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
+        if std::env::var_os("MOTE_UI_TEST").is_some() {
+            ui_test::schedule(window, cx)
+        }
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |this, _, _| {
             this.events[6] += 1;
@@ -59,9 +79,49 @@ impl Viewer {
         .detach();
         let image = std::env::var_os("MOTE_IMAGE").is_some();
         let bench = std::env::var_os("MOTE_BENCH").is_some();
+        let player = std::env::var_os("MOTE_H264").map(|path| {
+            crate::player::Player::new(
+                path.into(),
+                if std::env::var("MOTE_FPS").as_deref() == Ok("30") {
+                    30
+                } else {
+                    60
+                },
+                crate::decoder::FULL,
+                std::env::var("MOTE_SECONDS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|v| *v <= 86400),
+                true,
+            )
+        });
+        // 화면 잠금으로 표시 콜백이 중단되어도 시간 제한이 있는 검사는 종료한다.
+        if let Some(seconds) = player.as_ref().and_then(|p| p.seconds) {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(seconds + 8))
+                    .await;
+                let _ = this.update_in(cx, |this, _, _| {
+                    if let Some(p) = this.player.as_mut() {
+                        eprintln!("표시 갱신 중단 또는 시간 초과 · 측정 제외");
+                        p.report();
+                    }
+                    // NSApp의 일반 종료가 자동 측정 실패를 성공 코드로 바꾸기 전에 세션을 정리한다.
+                    this.player = None;
+                    std::process::exit(1);
+                });
+            })
+            .detach()
+        }
+        let path = player.as_ref().map(|p| p.path.clone());
+        let mode = usize::from(player.as_ref().is_some_and(|p| p.fps == 60));
         Self {
+            path,
+            repeat: player.is_some(),
+            generation: 0,
+            player,
             focus,
-            mode: 0,
+            mode,
             image,
             source: Source::new(1920, image).expect("Core Video 풀 생성 실패"),
             stats: Stats::new(),
@@ -128,33 +188,102 @@ impl Viewer {
         s.submitted += 1;
     }
 
+    fn restart(&mut self, window: &mut Window) {
+        self.generation += 1;
+        self.player = None;
+        self.source.clear(window);
+        if let Some(path) = &self.path {
+            self.player = Some(Player::new(
+                path.clone(),
+                MODES[self.mode].1 as i32,
+                FULL,
+                None,
+                self.repeat,
+            ));
+        }
+    }
+    fn control(&mut self, action: Control, window: &mut Window, cx: &mut Context<Self>) {
+        if action == Control::Details {
+            self.details = !self.details;
+            return;
+        }
+        if self.bench || self.player.as_ref().is_some_and(|v| v.seconds.is_some()) {
+            return;
+        }
+        match action {
+            Control::Open => {
+                let result = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("H.264 파일 열기".into()),
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    if let Ok(Ok(Some(mut files))) = result.await
+                        && let Some(path) = files.pop()
+                    {
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.path = Some(path);
+                            this.restart(window);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            Control::Pattern => {
+                self.path = None;
+                self.restart(window);
+                self.select(self.mode, window)
+            }
+            Control::Playback => {
+                if self.player.as_ref().is_some_and(|p| !p.finished()) {
+                    self.player = None;
+                    self.source.clear(window);
+                } else {
+                    self.restart(window)
+                }
+            }
+            Control::Repeat => {
+                self.repeat = !self.repeat;
+                if let Some(p) = &self.player {
+                    p.repeat.store(self.repeat, Ordering::Release)
+                }
+            }
+            Control::Rate(index) => {
+                let mode = self.mode / 2 * 2 + index;
+                if self.path.is_some() {
+                    self.mode = mode;
+                    if self.player.is_some() {
+                        self.restart(window)
+                    }
+                } else {
+                    self.select(mode, window)
+                }
+            }
+            Control::Resolution(index) => self.select(index * 2 + self.mode % 2, window),
+            Control::Details => {}
+        }
+    }
+
     fn button(
         &self,
         label: &'static str,
         selected: bool,
-        action: usize,
+        action: Control,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         div()
             .id(label)
             .cursor_pointer()
-            .px_3()
+            .px_2()
             .py_1()
             .rounded_md()
             .bg(rgb(if selected { 0x365e58 } else { 0x292c31 }))
             .hover(|s| s.bg(rgb(0x41464d)))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
-                if action == 4 {
-                    this.details = !this.details
-                } else if !this.bench {
-                    let mode = if action < 2 {
-                        action * 2 + this.mode % 2
-                    } else {
-                        this.mode / 2 * 2 + action - 2
-                    };
-                    this.select(mode, window);
-                }
+                this.control(action, window, cx);
                 cx.notify();
             }))
     }
@@ -163,7 +292,36 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.request_animation_frame();
-        self.update_video(window, cx);
+        if self.player.as_ref().is_some_and(Player::tracing) {
+            println!("DRAW {:.6}", epoch());
+        }
+        if let Some(player) = self.player.as_mut() {
+            let start = Instant::now();
+            if let Some(p) = player.take() {
+                self.source.clear(window);
+                self.source.frame = Some(Frame::Video(p.buffer.0.clone()));
+                if player.submit(&p, start) {
+                    let generation = self.generation;
+                    cx.on_next_frame(window, move |this, _, _| {
+                        if this.generation == generation
+                            && let Some(player) = this.player.as_mut()
+                        {
+                            player.callbacks += 1
+                        }
+                    });
+                }
+            } else if player.finished() && player.seconds.is_some() {
+                player.report();
+                let ok = player.successful() && player.callbacks > 0;
+                self.player = None;
+                if !ok {
+                    std::process::exit(1)
+                }
+                cx.quit();
+            }
+        } else if self.path.is_none() {
+            self.update_video(window, cx);
+        }
         let (w, fps) = MODES[self.mode];
         let s = &self.stats;
         let status = format!(
@@ -179,13 +337,30 @@ impl Render for Viewer {
                 "420f · Metal"
             }
         );
+        let file = self.path.is_some();
+        let playing = self.player.as_ref().is_some_and(|p| !p.finished());
+        let status = match &self.player {
+            Some(p) => p.status(),
+            None if file => "정지 · 재생을 누르면 처음부터 시작합니다".to_string(),
+            _ => status,
+        };
         let video = match &self.source.frame {
             Some(Frame::Video(v)) => surface(v.clone()).size_full().into_any_element(),
             Some(Frame::Image(i)) => img(i.clone())
                 .object_fit(ObjectFit::Contain)
                 .size_full()
                 .into_any_element(),
-            None => div().child("프레임 대기 중").into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(if playing {
+                    "프레임 대기 중"
+                } else {
+                    "로컬 파일 · 정지"
+                })
+                .into_any_element(),
         };
         let [down, up, mods, moves, clicks, scroll, focus] = self.events;
         let pos = self
@@ -245,16 +420,34 @@ impl Render for Viewer {
                             .child(if self.bench {
                                 "측정 중 · 미연결"
                             } else {
-                                "로컬 테스트 · 미연결"
+                                "테스트 · 미연결"
                             }),
                     )
-                    .child(self.button("FHD", w == 1920, 0, cx))
-                    .child(self.button("QHD", w == 2560, 1, cx))
+                    .child(self.button("파일 열기", false, Control::Open, cx))
+                    .child(self.button("합성", !file, Control::Pattern, cx))
+                    .when(file, |row| {
+                        row.child(self.button(
+                            if playing { "정지" } else { "재생" },
+                            playing,
+                            Control::Playback,
+                            cx,
+                        ))
+                        .child(self.button(
+                            "반복",
+                            self.repeat,
+                            Control::Repeat,
+                            cx,
+                        ))
+                    })
+                    .when(!file, |row| {
+                        row.child(self.button("FHD", w == 1920, Control::Resolution(0), cx))
+                            .child(self.button("QHD", w == 2560, Control::Resolution(1), cx))
+                    })
                     .child(div().w(px(10.)))
-                    .child(self.button("30 FPS", fps == 30, 2, cx))
-                    .child(self.button("60 FPS", fps == 60, 3, cx))
+                    .child(self.button("30 FPS", fps == 30, Control::Rate(0), cx))
+                    .child(self.button("60 FPS", fps == 60, Control::Rate(1), cx))
                     .child(div().w(px(10.)))
-                    .child(self.button("진단", self.details, 4, cx)),
+                    .child(self.button("진단", self.details, Control::Details, cx)),
             )
             .child(
                 div()
