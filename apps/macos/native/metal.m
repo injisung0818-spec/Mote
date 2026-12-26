@@ -29,7 +29,7 @@ static NSString *const shader =
     NSWindow *window;
     bool trace;
     int64_t frame;
-    double submitted;
+    double submitted, lastSample;
 }
 @end
 
@@ -116,7 +116,12 @@ void *mote_metal_new(bool visible) {
         MoteMetal *m = [MoteMetal new];
         m->trace = getenv("MOTE_TRACE") != NULL;
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-        if (!dev || CVMetalTextureCacheCreate(NULL, NULL, dev, NULL, &m->cache))
+        // 60 FPS 기준 약 9장의 재사용 시간이다. 할당량 상한이나 만료 즉시 반환을 보장하지 않는다.
+        NSDictionary *attributes = @{
+            (__bridge NSString *)kCVMetalTextureCacheMaximumTextureAgeKey : @0.15
+        };
+        if (!dev || CVMetalTextureCacheCreate(NULL, (__bridge CFDictionaryRef)attributes, dev,
+                                               NULL, &m->cache))
             return NULL;
         m->queue = [dev newCommandQueue];
         NSError *error = nil;
@@ -232,6 +237,15 @@ double mote_wait(void *handle, uint8_t *rgb) {
         if (m->trace)
             fprintf(stderr, "GPU %lld %.9f %.9f %.9f\n", m->frame, m->command.GPUStartTime,
                     m->command.GPUEndTime, CACurrentMediaTime());
+        if (m->trace && CACurrentMediaTime() - m->lastSample >= 1) {
+            m->lastSample = CACurrentMediaTime();
+            // GPU 완료 후 현재 프레임을 반납하기 직전의 논리적 할당량이다.
+            fprintf(stderr, "MEM %lld %.6f %lu %zu %lu %lu\n", m->frame, m->lastSample,
+                    (unsigned long)m->queue.device.currentAllocatedSize,
+                    CVPixelBufferGetDataSize(m->input),
+                    (unsigned long)CVMetalTextureGetTexture(m->planes[0]).allocatedSize,
+                    (unsigned long)CVMetalTextureGetTexture(m->planes[1]).allocatedSize);
+        }
         [m releaseFrame];
         return time;
     }
