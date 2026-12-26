@@ -292,6 +292,9 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.request_animation_frame();
+        if self.player.as_ref().is_some_and(Player::tracing) {
+            println!("DRAW {:.6}", epoch());
+        }
         if let Some(player) = self.player.as_mut() {
             let start = Instant::now();
             if let Some(p) = player.take() {

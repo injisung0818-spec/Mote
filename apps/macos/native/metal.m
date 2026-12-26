@@ -56,6 +56,8 @@ static NSString *const shader =
     (void)size;
 }
 - (void)drawInMTKView:(MTKView *)v {
+    if (trace)
+        fprintf(stderr, "DRAW %.6f\n", NSDate.date.timeIntervalSince1970);
     if (!input || command)
         return;
     MTLRenderPassDescriptor *pass = v.currentRenderPassDescriptor;
@@ -150,6 +152,8 @@ void *mote_metal_new(bool visible) {
                                     NSWindowStyleMaskResizable
                             backing:NSBackingStoreBuffered
                               defer:NO];
+            if (getenv("MOTE_OCCLUSION_TEST"))
+                m->window.styleMask |= NSWindowStyleMaskMiniaturizable;
             m->window.releasedWhenClosed = NO;
             m->window.title = @"Mote · MTKView · 로컬 테스트 · 미연결";
             m->view = [[MTKView alloc] initWithFrame:rect device:dev];
@@ -259,17 +263,5 @@ void mote_metal_free(void *handle) {
     @autoreleasepool {
         MoteMetal *m = (__bridge_transfer MoteMetal *)handle;
         [m->window close];
-    }
-}
-
-// 실제 창 진단에서만 메인 스레드로 호출한다. 다른 앱의 창은 열거하지 않는다.
-bool mote_window_visible(void) {
-    @autoreleasepool {
-        for (NSWindow *window in NSApp.windows)
-            if (window.visible && !window.miniaturized &&
-                (window.occlusionState & NSWindowOcclusionStateVisible) &&
-                window.contentView.bounds.size.width >= 320)
-                return true;
-        return false;
     }
 }

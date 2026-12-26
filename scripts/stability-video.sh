@@ -40,6 +40,17 @@ run_case() {
     wait "$pid"
     grep '^END ' "$tag.log"
 }
-run_case "$1" mtk "$3" A
-run_case "$2" mtk "$3" B
-run_case "$2" gpui "$3" C
+case "${MOTE_SUITE:-all}" in
+    all|metal)
+        run_case "$1" mtk "$3" A
+        run_case "$2" mtk "$3" B
+        if [[ "${MOTE_SUITE:-all}" == all ]]; then run_case "$2" gpui "$3" C; fi
+        ;;
+    visibility)
+        export MOTE_OCCLUSION_TEST=1
+        seconds=150
+        run_case "$2" gpui "$3" V
+        run_case "$2" mtk "$3" V
+        ;;
+    *) exit 2 ;;
+esac

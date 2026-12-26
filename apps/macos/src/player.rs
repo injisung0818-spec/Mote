@@ -238,6 +238,15 @@ impl Player {
             .is_some_and(|begin| p.start >= begin)
         {
             if self.trace {
+                if self.visibility.is_none()
+                    && matches!(
+                        std::env::var("MOTE_RENDERER").as_deref(),
+                        Ok("gpui" | "mtk") | Err(_)
+                    )
+                {
+                    crate::metal::watch();
+                }
+                println!("DELIVER {} {:.6}", p.index, epoch());
                 if self
                     .visibility
                     .is_none_or(|v| now.duration_since(v).as_secs() >= 1)
@@ -258,6 +267,9 @@ impl Player {
             return true;
         }
         false
+    }
+    pub fn tracing(&self) -> bool {
+        self.trace
     }
     pub fn successful(&self) -> bool {
         let s = self.shared.lock().unwrap();

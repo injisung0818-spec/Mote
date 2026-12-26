@@ -52,3 +52,11 @@ pub fn visible() -> bool {
     }
     unsafe { mote_window_visible() }
 }
+
+// 실제 창을 소유하는 메인 스레드에서만 호출한다.
+pub fn watch() {
+    unsafe extern "C" {
+        fn mote_watch();
+    }
+    unsafe { mote_watch() }
+}

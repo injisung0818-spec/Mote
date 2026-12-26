@@ -5,6 +5,7 @@ fn main() {
         cc::Build::new()
             .file("native/video.m")
             .file("native/metal.m")
+            .file("native/visibility.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mote_video");
