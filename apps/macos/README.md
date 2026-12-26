@@ -46,3 +46,10 @@ MOTE_H264=local/capture.h264 MOTE_FPS=60 MOTE_SECONDS=31 MOTE_RENDERER=mtk MOTE_
 ```
 
 [파일 생성 및 검사](../../docs/development/README.md) · [디코딩과 렌더링 측정](../../docs/testing/videotoolbox.md) · [후속 기술 제안](../../docs/decisions/0003-videotoolbox.md)
+
+## 안정성 진단
+
+일반 재생에서는 상세 계측을 끕니다. `MOTE_TRACE=1`은 프레임마다 시간과 카운터를 기록하므로
+[제한 시간과 출력 폴더를 지정한 절차](../../docs/development/README.md)를 사용합니다.
+MTKView는 GPU 완료와 시스템 표시 이벤트를 분리합니다. GPUI 후속 콜백만으로 화면 표시를 판단할 수 없습니다.
+[추가 검증 결과](../../docs/testing/videotoolbox.md)에 100 ms 초과와 GPUI 제출 중단을 기록했습니다.

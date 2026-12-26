@@ -141,3 +141,41 @@ done
 
 원본은 37,466,893바이트와 1,516개 AU, QHD를 대조합니다. 30 FPS도 같은 절차로 별도 측정하고 서로 다른 파일명으로 저장합니다.
 실제 화면을 담은 원본을 합성 색상 파일 대신 사용하지 않습니다. 원본의 녹화 시각과 프레임 간격은 복원할 수 없습니다.
+
+### PR #13 장시간 진단 재현
+
+ARM64 release 빌드와 위 합성 파일을 준비합니다. AC 전원에서 창이 가려지지 않도록 하고 약 91분간 Mac을 사용하지 않습니다.
+실제 녹화가 화면에 표시되므로 주변 공개에 주의합니다. 아래 명령은 로컬 전용 새 폴더에 기록합니다.
+
+```sh
+cargo build --locked --release -p mote-client
+caffeinate -di bash scripts/stability-video.sh local/capture.h264 local/vt/2560-tv.h264 local/run12
+python3 scripts/summarize-video.py local/run12/*.log
+for file in local/run12/*.log; do
+  python3 scripts/analyze-stability.py "$file"
+done
+```
+
+[실행 스크립트](../../scripts/stability-video.sh)는 MOTE_TRACE를 켜고 5초 준비 후 각 1,801초 동안 실행합니다.
+MOTE_DURATION으로 짧게 점검할 수 있으나 30분 결과로 사용하지 않습니다. 표준 출력에는 단조 시계로 계산한 ns 구간과
+프레임 번호, AU 위치, 세션 번호, 준비 여부, 직전 슬롯 상태, 전달 직후 Unix 시간이 남습니다.
+표준 오류에는 같은 번호와 Core Animation 호스트 시계(초)로 센 VT, METAL, GPU, DISPLAY 이벤트가 기록됩니다.
+파일 하나당 한 번 실행하고 서로 다른 세션이나 프로세스의 로그를 합치지 않습니다.
+
+[분석 스크립트](../../scripts/analyze-stability.py)는 메모리에 전체 기록을 읽고 상위 꼬리 지연과 임계값 초과 횟수를 계산합니다.
+정상 종료, 하드웨어 확인과 제출 수 일치 여부는 기존 요약 스크립트로 함께 검증합니다. 잠금은 .lock의 두 번째 열(1이면 잠김),
+가시성은 .log의 VISIBLE 마지막 열(1이면 보임)을 확인합니다. 제출이 끊기면 가시성 표본도 중단됩니다.
+.vm에는 vmmap과 heap의 대상 프로세스 스냅샷 요약만 남깁니다. 직접 검사와 스냅샷 검사 모두 측정에 영향을 줄 수 있습니다.
+실행 중 메모리 덤프나 영상, Instruments 원본 추적 파일을 공개 저장소에 올리지 않습니다.
+
+실제 창 자동 검사에는 다른 앱이 가리지 않는 환경이 필요합니다. 이 명령은 로컬 재생 중 창 크기, 전체 화면, 최소화와 복원,
+30·60 FPS 재시작과 정지 상태를 확인합니다. 일반 MOTE_UI_TEST의 짧은 합성 파일 EOF 검사와 별도로 실행합니다.
+
+```sh
+MOTE_UI_TEST=1 MOTE_WINDOW_TEST=1 MOTE_H264=local/capture.h264 MOTE_FPS=60 target/release/mote-client
+```
+
+파일 선택과 종횡비는 직접 확인합니다. 앱의 **파일 열기**를 눌러 취소한 뒤 다시 열고 신뢰하는 Annex B 원본을 선택합니다.
+재생 중 창을 세로로 늘리거나 전체 화면으로 전환합니다. 영상이 16:9로 중앙 정렬되고 원형 요소가 늘어나지 않는지,
+검은 여백과 화면 가장자리, 최소화 후 복원 시 최신 장면 및 포커스가 정상인지 확인합니다.
+다른 창으로 1분간 완전히 가린 뒤 복귀하여 제출률과 누락 수 변화를 기록합니다. 화면이나 경로는 공유하지 않습니다.

@@ -17,6 +17,7 @@ NVIDIA GeForce RTX 3050에서 NVENC H.264 인코딩과 QHD 파일 저장 및 VLC
 [macOS 시제품](apps/macos/README.md)에서 합성 패턴과 로컬 H.264 파일을 시험할 수 있습니다.
 Apple M5에서 합성 H.264와 Windows NVENC QHD 원본의 VideoToolbox 하드웨어 디코딩과 Metal 렌더링을 확인했습니다.
 [색상 및 성능 측정](docs/testing/videotoolbox.md)에 따라 [GPUI UI와 별도 Metal 영상 렌더러를 결합하는 방안](docs/decisions/0003-videotoolbox.md)을 제안합니다.
+[30분씩 세 차례 진행한 창 시험](docs/testing/videotoolbox.md)에서 디코딩 오류는 없었지만 105.93 ms 지연과 GPUI 제출 중단이 관측돼 병합을 보류했습니다.
 네트워크 재생과 원격 제어는 아직 구현하지 않았습니다.
 
 ## 주요 기능
