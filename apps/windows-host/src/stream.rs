@@ -2,7 +2,6 @@ use std::{
     fs::File,
     io::{self, Write},
     path::Path,
-    time::Duration,
 };
 
 /// 100 ns 단위 PTS에 FPS를 곱해 분수 주기를 보존한다.
@@ -148,27 +147,4 @@ impl Output {
     }
 }
 
-#[derive(Default)]
-pub struct Timing(Vec<Duration>);
-
-impl Timing {
-    pub fn record(&mut self, elapsed: Duration) {
-        self.0.push(elapsed);
-    }
-
-    pub fn summary(&mut self) -> Option<[f64; 4]> {
-        let n = self.0.len();
-        if n == 0 {
-            return None;
-        }
-        self.0.sort_unstable();
-        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        let percentile = |p: usize| ms(self.0[(n * p).div_ceil(100) - 1]);
-        Some([
-            ms(self.0.iter().sum()) / n as f64,
-            percentile(50),
-            percentile(95),
-            percentile(100),
-        ])
-    }
-}
+pub use crate::profile::Times as Timing;
