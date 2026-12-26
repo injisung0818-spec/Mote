@@ -205,3 +205,5 @@ Windows 실기 결과와 독립적으로 측정했습니다.
 
 [VideoToolbox 실기 검사](videotoolbox.md)는 합성 H.264를 디코딩해 Metal 경로를 비교합니다.
 기존 합성 패턴과 Windows 캡처·인코딩 기록은 별도 실험으로 유지합니다.
+
+[단일 창 Metal 통합 결과](integrated-metal.md)에서 창 전환, 입력과 장시간 검사를 확인합니다.
