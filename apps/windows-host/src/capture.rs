@@ -1,11 +1,14 @@
 //! 주 모니터의 SDR 프레임을 같은 스레드의 소비자에게 빌려준다.
 use crate::metrics::{Action, Metrics, classify};
-use mote_capture::options::Options;
+use mote_capture::{
+    notify::{CAPACITY, Notifications},
+    options::Options,
+    profile::{Clock, Times},
+};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{RecvTimeoutError, sync_channel},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -47,21 +50,31 @@ use windows::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-const BUFFERS: i32 = 2;
+const BUFFERS: i32 = CAPACITY as i32;
 static STOP: AtomicBool = AtomicBool::new(false);
 
 pub struct Frame<'a> {
     pub texture: &'a ID3D11Texture2D,
-    raw: &'a Direct3D11CaptureFrame,
+    pub pts: u64,
+    pub measured: bool,
     pub width: u32,
     pub height: u32,
     pub format: DXGI_FORMAT,
 }
 
-impl Frame<'_> {
-    pub fn timestamp(&self) -> Result<i64> {
-        Ok(self.raw.SystemRelativeTime()?.Duration)
-    }
+#[derive(Default)]
+struct Stats {
+    metrics: Metrics,
+    clock: Clock,
+    callback: Times,
+    received: Times,
+    get: Times,
+    timestamp: Times,
+    texture: Times,
+    acquired: u64,
+    empty: u64,
+    invalid: u64,
+    last: Option<Instant>,
 }
 
 unsafe extern "system" fn interrupt(event: u32) -> BOOL {
@@ -175,26 +188,33 @@ impl Source {
                     &self.native,
                     (size.Width as u32, size.Height as u32),
                     settings,
+                    options.profile,
                 )
             })
             .transpose()?;
         let mut previous = None;
         let session = self.pool.CreateCaptureSession(item)?;
         // 풀 크기만큼 알림만 보관한다. 텍스처를 큐에 넣거나 콜백에서 풀을 다시 만들지 않는다.
-        let (wake, ready) = sync_channel(BUFFERS as usize);
+        let ready = Arc::new(Notifications::default());
         let closed = Arc::new(AtomicBool::new(false));
         let mut arrived_token = None;
         let mut closed_token = None;
         let mut registered = false;
-        let mut metrics = Metrics::default();
-        let lost = Arc::new(AtomicU64::new(0));
+        let mut stats = Stats::default();
+
         let result = (|| -> Result<()> {
-            let overflow = lost.clone();
+            let wake = ready.clone();
+            let begin = Arc::new(std::sync::OnceLock::<Instant>::new());
+            let clock = begin.clone();
             arrived_token = Some(self.pool.FrameArrived(&TypedEventHandler::new(
                 move |_, _| {
-                    if wake.try_send(()).is_err() {
-                        overflow.fetch_add(1, Ordering::Relaxed);
+                    let now = Instant::now();
+                    if let Some(start) = clock.get()
+                        && now.saturating_duration_since(*start) >= limit
+                    {
+                        return Ok(());
                     }
+                    wake.push(now, clock.get().is_some_and(|start| now >= *start));
                     Ok(())
                 },
             ))?);
@@ -206,55 +226,109 @@ impl Source {
             STOP.store(false, Ordering::Relaxed);
             unsafe { SetConsoleCtrlHandler(Some(interrupt), true)? };
             registered = true;
+            if options.warmup.is_zero() {
+                let _ = begin.set(Instant::now());
+            }
             session
                 .StartCapture()
                 .map_err(|err| format!("캡처 시작 실패. 권한과 그래픽 장치를 확인하세요. {err}"))?;
-            let start = Instant::now();
-            while let Some(left) = limit.checked_sub(start.elapsed()) {
+            let start = *begin.get_or_init(|| Instant::now() + options.warmup);
+            println!(
+                "준비 {}초 | 측정 {}초 | 상세 계측 {}",
+                options.warmup.as_secs(),
+                limit.as_secs(),
+                options.profile
+            );
+            let end = start + limit;
+            while let Some(left) = end.checked_duration_since(Instant::now()) {
                 if STOP.load(Ordering::Relaxed) {
                     break;
                 }
-                let notification = ready.recv_timeout(left.min(Duration::from_millis(100)));
+                let notification = ready.take(left.min(Duration::from_millis(100)));
+                let received = Instant::now();
                 if closed.load(Ordering::Relaxed) || primary() != self.monitor {
                     return Err("캡처 대상이 닫히거나 변경되었습니다. 주 모니터를 확인한 뒤 다시 실행하세요.".into());
                 }
                 match notification {
-                    Ok(()) => self.acquire(
-                        &mut size,
-                        &mut metrics,
-                        options.encode.is_some(),
-                        &mut |frame| {
-                            let info = (frame.width, frame.height, frame.format);
-                            if previous != Some(info) {
-                                println!(
-                                    "{}x{} BGRA8_UNORM (DXGI {})",
-                                    frame.width, frame.height, frame.format.0
-                                );
-                                previous = Some(info);
+                    Some((arrival, measured)) => {
+                        if measured {
+                            if let Some(previous) = stats.last.replace(arrival) {
+                                stats
+                                    .callback
+                                    .record(arrival.saturating_duration_since(previous))
                             }
-                            #[cfg(target_arch = "x86_64")]
-                            if let Some(encoder) = &mut pipeline {
-                                encoder.process(frame)?;
-                            }
-                            Ok(())
-                        },
-                    )?,
-                    Err(RecvTimeoutError::Timeout) => unsafe {
-                        self.native.GetDeviceRemovedReason()?
-                    },
-                    Err(RecvTimeoutError::Disconnected) => {
-                        return Err("프레임 알림이 중단되었습니다.".into());
+                            stats
+                                .received
+                                .record(received.saturating_duration_since(arrival));
+                        }
+                        self.acquire(
+                            &mut size,
+                            &mut stats,
+                            measured,
+                            options.profile,
+                            options.encode.is_some(),
+                            &mut |frame| {
+                                let info = (frame.width, frame.height, frame.format);
+                                if previous != Some(info) {
+                                    println!(
+                                        "{}x{} BGRA8_UNORM (DXGI {})",
+                                        frame.width, frame.height, frame.format.0
+                                    );
+                                    previous = Some(info);
+                                }
+                                #[cfg(target_arch = "x86_64")]
+                                if let Some(encoder) = &mut pipeline
+                                    && let Err(error) = encoder.process(frame)
+                                {
+                                    eprintln!("출력 처리 중단 1건 · 추가 제출 중지");
+                                    return Err(error);
+                                }
+                                Ok(())
+                            },
+                        )?;
                     }
+                    None => unsafe { self.native.GetDeviceRemovedReason()? },
                 }
             }
-            let elapsed = start.elapsed();
+            let elapsed = Instant::now().saturating_duration_since(start);
+            let counts = ready.counts();
+            if elapsed.is_zero() {
+                return Err("준비 중 종료되어 측정값이 없습니다.".into());
+            }
+            let seconds = elapsed.as_secs_f64();
+            println!(
+                "WGC 도착 {} ({:.2} FPS) | 획득 {} ({:.2} FPS) | 고유 PTS {} ({:.2} FPS) | 중복 {} | 역행 {}",
+                counts.arrivals,
+                counts.arrivals as f64 / seconds,
+                stats.acquired,
+                stats.acquired as f64 / seconds,
+                stats.clock.unique,
+                stats.clock.unique as f64 / seconds,
+                stats.clock.duplicates,
+                stats.clock.backwards
+            );
+            println!(
+                "알림 큐 최대 {}/{} | 포화 및 알림 누락 {} | 빈 풀 {} | 크기 제외 {} | 앱 교체 0 | WGC 내부 손실 미측정",
+                counts.peak, CAPACITY, counts.full, stats.empty, stats.invalid
+            );
+            for (label, times) in [
+                ("수신된 콜백 간격", &stats.callback),
+                ("콜백→알림 수신", &stats.received),
+                ("WGC PTS 간격", &stats.clock.intervals),
+                ("TryGetNextFrame", &stats.get),
+                ("시각 조회", &stats.timestamp),
+                ("텍스처 획득·검증", &stats.texture),
+            ] {
+                times.print(label)
+            }
+            let metrics = &stats.metrics;
             let summary = metrics
                 .report(elapsed)
-                .ok_or("수신한 프레임이 없습니다. 화면 상태와 캡처 권한을 확인하세요.")?;
+                .ok_or("측정 구간에 수신한 프레임이 없습니다. 화면 갱신과 권한을 확인하세요.")?;
             println!("{summary}");
             #[cfg(target_arch = "x86_64")]
             if let Some(encoder) = &mut pipeline {
-                encoder.finish(elapsed, metrics.frames, lost.load(Ordering::Relaxed))?;
+                encoder.finish(elapsed, metrics.frames, counts.full)?;
             }
             Ok(())
         })();
@@ -278,7 +352,9 @@ impl Source {
     fn acquire(
         &self,
         size: &mut SizeInt32,
-        metrics: &mut Metrics,
+        stats: &mut Stats,
+        measured: bool,
+        profile: bool,
         fixed: bool,
         consume: &mut impl FnMut(Frame<'_>) -> Result<()>,
     ) -> Result<()> {
@@ -286,10 +362,21 @@ impl Source {
         let frame = match self.pool.TryGetNextFrame() {
             Ok(frame) => frame,
             // 풀 재생성 후 남은 알림에서 WinRT가 성공과 null을 함께 반환할 수 있다.
-            Err(e) if e.code().0 == 0 => return Ok(()),
+            Err(e) if e.code().0 == 0 => {
+                if measured {
+                    stats.empty += 1
+                }
+                return Ok(());
+            }
             Err(e) => return Err(e.into()),
         };
-        let action = inspect(&frame, *size, start, metrics, consume);
+        if measured {
+            stats.acquired += 1;
+            if profile {
+                stats.get.record(start.elapsed())
+            }
+        }
+        let action = inspect(&frame, *size, start, stats, measured, profile, consume);
         let close = frame.Close();
         drop(frame);
         let resize = action?;
@@ -311,15 +398,30 @@ fn inspect(
     frame: &Direct3D11CaptureFrame,
     size: SizeInt32,
     start: Instant,
-    metrics: &mut Metrics,
+    stats: &mut Stats,
+    measured: bool,
+    profile: bool,
     consume: &mut impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<Option<SizeInt32>> {
+    let stamp = Instant::now();
+    let pts =
+        u64::try_from(frame.SystemRelativeTime()?.Duration).map_err(|_| "음수 WGC 타임스탬프")?;
+    if measured {
+        if profile {
+            stats.timestamp.record(stamp.elapsed())
+        }
+        stats.clock.observe(pts);
+    }
     let content = frame.ContentSize()?;
+    if measured && content != size {
+        stats.invalid += 1
+    }
     match classify((size.Width, size.Height), (content.Width, content.Height)) {
         Action::Skip => return Ok(None),
         Action::Resize => return Ok(Some(content)),
         Action::Deliver => {}
     }
+    let texture_start = Instant::now();
     let surface: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
     // 프레임을 닫기 전에 같은 표면의 D3D11 텍스처와 설명을 조회한다.
     let texture: ID3D11Texture2D = unsafe { surface.GetInterface()? };
@@ -334,9 +436,15 @@ fn inspect(
         )
         .into());
     }
-    metrics.record(start.elapsed());
+    if measured {
+        stats.metrics.record(start.elapsed());
+        if profile {
+            stats.texture.record(texture_start.elapsed())
+        }
+    }
     consume(Frame {
-        raw: frame,
+        pts,
+        measured,
         texture: &texture,
         width: desc.Width,
         height: desc.Height,

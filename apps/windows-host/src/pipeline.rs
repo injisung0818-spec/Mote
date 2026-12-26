@@ -3,7 +3,8 @@ use mote_capture::{
     gpu::Input,
     nvenc,
     options::Settings,
-    stream::{EncodedFrame, Output, Pacer, Timing},
+    profile::Times,
+    stream::{EncodedFrame, Output, Pacer},
 };
 use rusty_nvenc::{Encoder, TextureFrame};
 use std::time::{Duration, Instant};
@@ -19,12 +20,30 @@ pub struct Pipeline {
     pacer: Pacer,
     fps: u32,
     skipped: u64,
-    submit: Timing,
-    complete: Timing,
+    profile: bool,
+    skipped_duplicate: u64,
+    last_pts: Option<u64>,
+    warm_frames: u64,
+    warm_bytes: u64,
+    warm_idrs: u64,
+    sent: u64,
+    locked: u64,
+    decision: Times,
+    prepare: Times,
+    submit: Times,
+    lock: Times,
+    unlock: Times,
+    consumer: Times,
+    complete: Times,
 }
 
 impl Pipeline {
-    pub fn new(device: &ID3D11Device, size: (u32, u32), settings: &Settings) -> Result<Self> {
+    pub fn new(
+        device: &ID3D11Device,
+        size: (u32, u32),
+        settings: &Settings,
+        profile: bool,
+    ) -> Result<Self> {
         let target = settings.size.unwrap_or(size);
         if size.0 as u64 * target.1 as u64 != size.1 as u64 * target.0 as u64 {
             return Err("화면 왜곡을 피하려면 16:9 모니터 모드를 사용하세요.".into());
@@ -37,9 +56,19 @@ impl Pipeline {
             target,
             encoder.pixel_format(),
             settings.fps,
+            (profile, settings.direct_view),
         )?;
         let output = Output::open(settings.output.as_deref())
             .map_err(|e| format!("출력 파일 생성 실패 (기존 파일은 덮어쓰지 않습니다): {e}"))?;
+        println!(
+            "FPS 제한 {} | 직접 영상 입력 뷰 요청 {}",
+            if settings.legacy {
+                "기존"
+            } else {
+                "시각 보정"
+            },
+            settings.direct_view
+        );
         Ok(Self {
             encoder,
             input,
@@ -51,42 +80,95 @@ impl Pipeline {
             },
             fps: settings.fps,
             skipped: 0,
-            submit: Timing::default(),
-            complete: Timing::default(),
+            profile,
+            skipped_duplicate: 0,
+            last_pts: None,
+            warm_frames: 0,
+            warm_bytes: 0,
+            warm_idrs: 0,
+            sent: 0,
+            locked: 0,
+            decision: Times::default(),
+            prepare: Times::default(),
+            submit: Times::default(),
+            lock: Times::default(),
+            unlock: Times::default(),
+            consumer: Times::default(),
+            complete: Times::default(),
         })
     }
 
     pub fn process(&mut self, frame: Frame<'_>) -> Result<()> {
-        let pts = u64::try_from(frame.timestamp()?).map_err(|_| "음수 WGC 타임스탬프")?;
-        if !self.pacer.accept(pts, self.fps) {
-            self.skipped += 1;
+        let pts = frame.pts;
+        let measured = frame.measured;
+        let detail = measured && self.profile;
+        let decision = Instant::now();
+        let stale = self.last_pts.is_some_and(|prev| pts <= prev);
+        let accept = !stale && self.pacer.accept(pts, self.fps);
+        if !stale {
+            self.last_pts = Some(pts)
+        }
+        if detail {
+            self.decision.record(decision.elapsed())
+        }
+        if !accept {
+            if measured {
+                if stale {
+                    self.skipped_duplicate += 1
+                } else {
+                    self.skipped += 1
+                }
+            }
             return Ok(());
         }
         if self.encoder.free_slots() == 0 {
             return Err("NVENC 입력 슬롯이 없습니다.".into());
         }
         let start = Instant::now();
-        let texture = self.input.prepare(frame.texture)?;
+        let texture = self.input.prepare(frame.texture, measured, detail)?;
         let mut input = TextureFrame::new(texture, pts);
         input.force_keyframe = self.output.frames == 0;
         let submit = Instant::now();
         self.encoder
             .send_texture(&input)
             .map_err(|e| format!("NVENC 제출 실패: {e}"))?;
-        self.submit.record(submit.elapsed());
-        // 출력 잠금에 성공해야 GPU 사용이 끝난다. 그 전에는 같은 입력을 덮어쓰지 않는다.
-        self.encoder
+        let sent = Instant::now();
+        if measured {
+            self.sent += 1
+        }
+        // 출력 버퍼가 잠긴 동안에만 압축 AU를 빌린다. 소비자 오류도 잠금 해제 후 전파한다.
+        let (acquired, consumed, result) = self
+            .encoder
             .receive_packet_with(|packet| {
-                self.complete.record(start.elapsed());
-                self.output.push(EncodedFrame {
+                let acquired = Instant::now();
+                let result = self.output.push(EncodedFrame {
                     data: packet.data,
                     pts: packet.pts,
                     keyframe: packet.keyframe,
-                })
+                });
+                (acquired, Instant::now(), result)
             })
             .map_err(|e| format!("NVENC 출력 수신 실패: {e}"))?
-            .ok_or("즉시 출력이 없습니다. 지연 프레임이 필요한 설정은 지원하지 않습니다.")?
-            .map_err(|e| format!("H.264 검증 또는 쓰기 실패: {e}"))?;
+            .ok_or("즉시 출력이 없습니다. 지연 프레임이 필요한 설정은 지원하지 않습니다.")?;
+        let returned = Instant::now();
+        if measured {
+            self.locked += 1;
+            self.submit.record(sent - submit);
+            self.complete.record(acquired - start);
+            if detail {
+                self.prepare.record(submit - start);
+                self.lock.record(acquired - sent);
+                self.consumer.record(consumed - acquired);
+                self.unlock.record(returned - consumed);
+                self.input.collect();
+            }
+        } else {
+            // 파일은 준비 구간의 최초 IDR부터 연속성을 유지한다.
+            self.warm_frames = self.output.frames;
+            self.warm_bytes = self.output.bytes;
+            self.warm_idrs = self.output.idrs;
+        }
+        result.map_err(|e| format!("H.264 검증 또는 쓰기 실패: {e}"))?;
         Ok(())
     }
 
@@ -99,7 +181,11 @@ impl Pipeline {
         self.encoder
             .finish()
             .map_err(|e| format!("NVENC 종료 실패: {e}"))?;
-        if self.encoder.receive_packet()?.is_some() || self.output.frames + self.skipped != received
+        let frames = self.output.frames - self.warm_frames;
+        if self.encoder.receive_packet()?.is_some()
+            || frames + self.skipped + self.skipped_duplicate != received
+            || frames != self.sent
+            || self.locked != frames
         {
             return Err("제출 프레임과 출력 프레임 수가 일치하지 않습니다.".into());
         }
@@ -107,27 +193,45 @@ impl Pipeline {
             .finish()
             .map_err(|e| format!("출력 파일 마무리 실패: {e}"))?;
         let seconds = elapsed.as_secs_f64();
+        let bytes = self.output.bytes - self.warm_bytes;
         println!(
-            "입력 {} ({:.2} FPS) | 인코딩 {} ({:.2} FPS) | IDR {} | FPS 제한 제외 {} | 큐 포화 알림 누락 {}",
+            "입력 {} ({:.2} FPS) | 인코딩 입력 {} ({:.2} FPS) | 완료 {} ({:.2} FPS) | 소비 {} ({:.2} FPS)",
             received,
             received as f64 / seconds,
-            self.output.frames,
-            self.output.frames as f64 / seconds,
-            self.output.idrs,
+            self.sent,
+            self.sent as f64 / seconds,
+            self.locked,
+            self.locked as f64 / seconds,
+            frames,
+            frames as f64 / seconds
+        );
+        println!(
+            "IDR {} | FPS 제한 제외 {} | 중복·역행 제외 {} | 큐 포화 알림 누락 {} | 인코딩 오류 0 | 준비 출력 {}장",
+            self.output.idrs - self.warm_idrs,
             self.skipped,
-            lost_notifications
+            self.skipped_duplicate,
+            lost_notifications,
+            self.warm_frames
         );
         println!(
             "압축 데이터 {} 바이트 | 실제 평균 {:.2} kbps",
-            self.output.bytes,
-            self.output.bytes as f64 * 8.0 / seconds / 1000.0
+            bytes,
+            bytes as f64 * 8. / seconds / 1000.
         );
+        self.input.profile.report();
         for (label, timing) in [
-            ("제출 API", &mut self.submit),
-            ("GPU 입력 준비~출력 수신", &mut self.complete),
+            ("FPS 판단", &self.decision),
+            ("입력 준비", &self.prepare),
+            ("제출 API", &self.submit),
+            ("완료 대기·Bitstream Lock", &self.lock),
+            ("AU 검증·소비", &self.consumer),
+            ("Unlock·매핑 반환", &self.unlock),
+            ("GPU 입력 준비~출력 수신", &self.complete),
         ] {
-            let [mean, p50, p95, max] = timing.summary().ok_or("인코딩 표본 없음")?;
-            println!("{label} (ms) | 평균 {mean:.3} | p50 {p50:.3} | p95 {p95:.3} | 최대 {max:.3}");
+            timing.print(label)
+        }
+        if frames == 0 {
+            return Err("측정 구간에 인코딩 출력이 없습니다.".into());
         }
         Ok(())
     }

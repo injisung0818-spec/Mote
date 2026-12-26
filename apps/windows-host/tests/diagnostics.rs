@@ -161,3 +161,28 @@ fn explicit_benchmark_options() {
         assert!(cli(&format!("--primary 1 {bad}")).is_err())
     }
 }
+
+#[test]
+fn invalid_packet_is_never_written_and_finish_releases_file() {
+    let path = std::env::temp_dir().join(format!("mote-close-{}.h264", std::process::id()));
+    {
+        let mut out = Output::open(Some(&path)).unwrap();
+        out.push(frame(FIRST, 1, true)).unwrap();
+        assert!(out.push(frame(&[0, 0, 1], 2, false)).is_err());
+        assert_eq!(out.frames, 1);
+        out.finish().unwrap();
+    }
+    assert_eq!(fs::read(&path).unwrap(), FIRST);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn fractional_refresh_and_double_rate_do_not_duplicate() {
+    for fps in [30, 60] {
+        let mut pacer = Pacer::default();
+        let count = (0..6000_u64)
+            .filter(|i| pacer.accept(i * 10_010_000 / 60, fps))
+            .count();
+        assert!((count as i32 - 100 * fps as i32).abs() <= 5);
+    }
+}
