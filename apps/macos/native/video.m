@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <pthread.h>
 #import <MetalKit/MetalKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 
@@ -10,7 +11,9 @@ typedef struct {
     CMTime pts;
     bool verified;
     bool trace;
-    double callback, retainTime;
+    double callback, retainTime, callbackEnd;
+    uint64_t callbackThread;
+    bool synchronous;
 } Decoder;
 
 // 요청은 한 번에 하나이며 비동기 완료를 기다린 후에만 호출자가 결과를 읽는다.
@@ -27,6 +30,10 @@ static void decoded(void *context, void *source, OSStatus status, VTDecodeInfoFl
         d->pts = pts;
         if (d->trace)
             d->retainTime = CACurrentMediaTime() - d->callback;
+    }
+    if (d->trace) {
+        pthread_threadid_np(NULL, &d->callbackThread);
+        d->callbackEnd = CACurrentMediaTime();
     }
 }
 
@@ -49,6 +56,7 @@ Decoder *mote_open(const uint8_t *sps, size_t sn, const uint8_t *pps, size_t pn,
         if (!d)
             return NULL;
         d->trace = getenv("MOTE_TRACE") != NULL;
+        d->synchronous = d->trace && getenv("MOTE_SYNC_TEST") != NULL;
         const uint8_t *sets[] = {sps, pps};
         size_t lengths[] = {sn, pn};
         OSStatus status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
@@ -102,6 +110,7 @@ int mote_decode(Decoder *d, const uint8_t *bytes, size_t length, int64_t index, 
                 CVPixelBufferRef *out) {
     @autoreleasepool {
         double begin = d->trace ? CACurrentMediaTime() : 0;
+        uint64_t cpu = 0, waitCpu = 0, worker = 0;
         double request = 0, returned = 0, waited = 0;
         CMBlockBufferRef block = NULL;
         CMSampleBufferRef sample = NULL;
@@ -115,15 +124,24 @@ int mote_decode(Decoder *d, const uint8_t *bytes, size_t length, int64_t index, 
                 CMSampleBufferCreateReady(NULL, block, d->format, 1, 1, &time, 1, &length, &sample);
         if (!status) {
             d->status = 0;
-            if (d->trace)
+            if (d->trace) {
+                pthread_threadid_np(NULL, &worker);
                 request = CACurrentMediaTime();
+            }
             status = VTDecompressionSessionDecodeFrame(
-                d->session, sample, kVTDecodeFrame_EnableAsynchronousDecompression, NULL, NULL);
-            if (d->trace)
+                d->session, sample, d->synchronous ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression,
+                NULL, NULL);
+            if (d->trace) {
                 returned = CACurrentMediaTime();
-            OSStatus wait = VTDecompressionSessionWaitForAsynchronousFrames(d->session);
-            if (d->trace)
+                cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+            }
+            // 진단용 동기 모드는 비동기·시간순 재정렬 플래그를 모두 끈다.
+            // 이때 SDK가 DecodeFrame 반환 전 콜백 완료를 보장한다.
+            OSStatus wait = d->synchronous ? 0 : VTDecompressionSessionWaitForAsynchronousFrames(d->session);
+            if (d->trace) {
                 waited = CACurrentMediaTime();
+                waitCpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu;
+            }
             if (!status)
                 status = wait ? wait : d->status;
         }
@@ -152,6 +170,9 @@ int mote_decode(Decoder *d, const uint8_t *bytes, size_t length, int64_t index, 
         if (d->trace)
             fprintf(stderr, "VT %lld %.9f %.9f %.9f %.9f %.9f %.9f %.9f\n", index,
                     begin, request, returned, d->callback, waited, d->retainTime, CACurrentMediaTime());
+        if (d->trace)
+            fprintf(stderr, "CALL %lld %.9f %llu %d %d\n", index, d->callbackEnd, waitCpu,
+                    worker == d->callbackThread, d->synchronous);
         *out = d->output;
         d->output = NULL;
         return 0;

@@ -53,6 +53,13 @@ def analyze(path):
         raise ValueError("완료 수 불일치 또는 조기 종료")
     peak = max(frames, key=frames.get)
     commands, finished, shown, vt = {}, {}, {}, set()
+    calls = {}
+    for tag, v in rows(path.with_suffix(".trace"), {"CALL"}):
+        i = int(v[0])
+        if i in frames:
+            calls[i] = tuple(map(float, v[1:]))
+    if calls and calls.keys() != frames.keys():
+        raise ValueError("콜백 상세 기록 누락")
     for tag, v in rows(path.with_suffix(".trace"), {"VT", "GPU", "METAL", "DISPLAY"}):
         i = int(v[0])
         if i not in frames:
@@ -64,12 +71,20 @@ def analyze(path):
             stages = {"샘플 생성": request-begin, "요청 API": returned-request,
                       "요청→콜백": callback-request, "대기 API": waited-returned,
                       "버퍼 retain": retain, "대기 후 검사": done-waited}
+            if i in calls:
+                exit_time, cpu_ns, same_thread, synchronous = calls[i]
+                stages["콜백 내부"] = exit_time - callback
+                stages["콜백 끝→작업자"] = waited - exit_time
+                if synchronous:
+                    del stages["대기 API"]
+                else:
+                    stages["대기 중 작업자 CPU"] = cpu_ns / 1e9
             for name, t in stages.items():
                 metrics[name].append(t*1000)
             if i == peak or frames[i][0] >= 100:
                 d, epoch, offset, session, occupied = frames[i]
                 print(f"#{i} +{epoch-start:.4f}s AU={offset} 세션={session} 이전슬롯={occupied} "
-                      f"디코딩={d:.4f} 요청={stages['요청 API']*1000:.4f} 대기={stages['대기 API']*1000:.4f} ms")
+                      f"디코딩={d:.4f} 요청={stages['요청 API']*1000:.4f} 대기={stages.get('대기 API', 0)*1000:.4f} ms")
         elif i in views:
             if tag == "METAL":
                 begin, textured, commit, returned = values
