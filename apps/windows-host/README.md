@@ -62,7 +62,10 @@ $LASTEXITCODE
 - --input auto는 기존 BGRA 우선 정책입니다. bgra 또는 nv12로 고정하면 미지원 시 실패합니다.
 - --legacy는 기존 슬롯 기반 FPS 제한기를 선택합니다. 기본값은 도착 시각의 경계 흔들림을 허용합니다.
 - --direct-view는 축소 또는 색 변환 시 WGC 입력 뷰를 직접 생성해 봅니다. 생성 실패 시 기존 중간 복사를 사용합니다.
-- [실기 절차](../../docs/testing/host-performance.md)에 따라 먼저 일반 비교를 실행합니다. 지원되지 않는 GPU 표본은 미측정으로 남깁니다.
+- --nvidia는 --encode 앞의 공통 옵션입니다. WGC 단독에서도 인코딩과 동일한 장치 선택 방식을 씁니다.
+- --tolerant는 --encode 뒤에 지정하는 실험용 45% 허용 모드입니다. --legacy와 함께 쓸 수 없습니다.
+  --profile 사용 시 같은 PTS에서 세 방식이 선택한 수를 출력합니다. 실제 제출은 한 방식만 수행합니다.
+- [실기 절차](../../docs/testing/host-performance.md)에 따라 Probe를 먼저 실행합니다. 지원되지 않는 GPU 표본은 미측정으로 남깁니다.
 
 ## 문제 해결
 
