@@ -7,12 +7,14 @@ param(
     [ValidateRange(1,3)][int]$Repeat = 1,
     [switch]$PlanOnly,
     [switch]$NoCounters,
+    [switch]$IncludeFhd,
+    [switch]$NoTrace,
     [ValidateSet('default','0','8','16')]
     [string]$Interval = 'default'
 )
 $ErrorActionPreference = 'Stop'
-if ($Suite -ne 'Refresh' -and $PSBoundParameters.ContainsKey('Interval')) {
-    throw 'Interval은 Refresh 시험에서만 지원합니다.'
+if ($Suite -ne 'Refresh' -and ($IncludeFhd -or $NoTrace -or $PSBoundParameters.ContainsKey('Interval'))) {
+    throw 'Interval, IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
 }
 $exe = Join-Path $PSScriptRoot 'mote-capture.exe'
 $folder = Join-Path $PSScriptRoot ("results-{0}-{1}-{2}" -f $Scene,$Suite,(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -70,7 +72,7 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
     if (!$Plain) { $flags += ' --profile' }
     if ($Nvidia) { $flags += ' --nvidia' }
     if ($Suite -eq 'Refresh') {
-        $flags += ' --wgc-trace'
+        if (!$NoTrace) { $flags += ' --wgc-trace' }
         if ($Interval -ne 'default') { $flags += " --min-update-ms $Interval" }
     }
     if ($Options) { $flags += " --encode $Options" }
@@ -107,6 +109,7 @@ for ($trial=1; $trial -le $Repeat; $trial++) {
         'Refresh' {
             Invoke-MoteCase "wgc-$Interval" '' -Nvidia
             Invoke-MoteCase "q60-$Interval" "$qhd --fps 60"
+            if ($IncludeFhd) { Invoke-MoteCase "f60-$Interval" "$fhd --fps 60" }
         }
         'Probe' {
             Invoke-MoteCase 'wgc-before' ''

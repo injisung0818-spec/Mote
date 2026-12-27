@@ -55,6 +55,17 @@ jobs:
           foreach ($interval in 'default','0','8','16') {
             & ./target/release/host-benchmark.ps1 -Suite Refresh -Interval $interval -NoCounters -PlanOnly
           }
+          foreach ($traceOff in $false,$true) {
+            $plan = @(& ./target/release/host-benchmark.ps1 -Suite Refresh -Interval 8 -IncludeFhd -NoTrace:$traceOff -NoCounters -PlanOnly 6>&1)
+            if ($plan.Count -ne 3 -or $plan[2] -notmatch 'f60-8 .*--size 1920x1080 --bitrate 8000 --fps 60') {
+              throw 'FHD 비교 시험 계획이 올바르지 않습니다.'
+            }
+            foreach ($line in $plan) {
+              if ($line -notmatch '--primary 31 --warmup 5 --profile' -or $line -notmatch '--min-update-ms 8' -or ($line -match '--wgc-trace') -eq $traceOff) {
+                throw '측정 시간, 최소 간격 또는 추적 옵션이 다릅니다.'
+              }
+            }
+          }
       - name: Windows 테스트 실행 파일 보관
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
