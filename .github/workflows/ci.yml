@@ -66,6 +66,15 @@ jobs:
               }
             }
           }
+          . ./target/release/host-benchmark.ps1 -Suite Refresh -ExpectedHz 120 -PlanOnly
+          $screen = [pscustomobject]@{CurrentHorizontalResolution=2560; CurrentRefreshRate=119}
+          Assert-MoteRefreshRate @($screen) 120
+          foreach ($rate in 144,60,0) {
+            $screen.CurrentRefreshRate = $rate
+            $rejected = $false
+            try { Assert-MoteRefreshRate @($screen) 120 } catch { $rejected = $true }
+            if (!$rejected) { throw "주사율 불일치 감지 실패 $rate" }
+          }
       - name: Windows 테스트 실행 파일 보관
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

@@ -9,22 +9,41 @@ param(
     [switch]$NoCounters,
     [switch]$IncludeFhd,
     [switch]$NoTrace,
+    [ValidateSet(60,120,144)]
+    [int]$ExpectedHz,
     [ValidateSet('default','0','8','16')]
     [string]$Interval = 'default'
 )
 $ErrorActionPreference = 'Stop'
-if ($Suite -ne 'Refresh' -and ($IncludeFhd -or $NoTrace -or $PSBoundParameters.ContainsKey('Interval'))) {
-    throw 'Interval, IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
+if ($Suite -ne 'Refresh' -and ($ExpectedHz -or $IncludeFhd -or $NoTrace -or $PSBoundParameters.ContainsKey('Interval'))) {
+    throw 'ExpectedHz, Interval, IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
 }
+function Assert-MoteRefreshRate([object[]]$Displays, [int]$Target) {
+    $active = @($Displays | Where-Object { $_.CurrentHorizontalResolution -gt 0 })
+    if ($active.Count -ne 1 -or $active[0].CurrentRefreshRate -le 1) {
+        throw '활성 어댑터의 주사율을 하나로 확인할 수 없습니다. display.csv와 주 모니터 설정을 확인하세요.'
+    }
+    $rate = [int]$active[0].CurrentRefreshRate
+    # 59.94 Hz 등이 정수로 보고될 수 있다.
+    if ([Math]::Abs($rate - $Target) -gt 1) {
+        throw "주사율 불일치. 요청 ${Target} Hz, Windows 보고 ${rate} Hz. 설정을 적용한 뒤 다시 실행하세요."
+    }
+    Write-Host "주사율 확인. 요청 ${Target} Hz, Windows 보고 ${rate} Hz"
+}
+
 $exe = Join-Path $PSScriptRoot 'mote-capture.exe'
 $folder = Join-Path $PSScriptRoot ("results-{0}-{1}-{2}" -f $Scene,$Suite,(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (!$PlanOnly) {
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'mote-capture.exe 파일이 필요합니다.' }
     New-Item -ItemType Directory -Path $folder | Out-Null
     Write-Host "결과 폴더 $folder"
-    Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
-        Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate |
-        Export-Csv (Join-Path $folder 'display.csv') -Encoding UTF8 -NoTypeInformation
+    $displays = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+        Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate)
+    $displays | Export-Csv (Join-Path $folder 'display.csv') -Encoding UTF8 -NoTypeInformation
+    if ($ExpectedHz) {
+        $ExpectedHz | Set-Content (Join-Path $folder 'expected-hz.txt')
+        Assert-MoteRefreshRate $displays $ExpectedHz
+    }
     if ($Suite -eq 'Refresh') {
         Write-Host '8초 안에 주 모니터의 Chrome 패턴으로 복귀하고 F11 전체 화면을 유지하세요.'
         Start-Sleep -Seconds 8
