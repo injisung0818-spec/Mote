@@ -242,3 +242,15 @@ fn tolerant_does_not_burst_after_a_gap_or_exceed_rate_budget() {
     assert!(cli("--primary 31 --encode --legacy --tolerant").is_err());
     assert!(cli("--primary 31 --nvidia").unwrap().nvidia);
 }
+
+#[test]
+fn quantized_144hz_pts_with_59_5fps_supply() {
+    use mote_capture::stream::Comparison;
+    let mut replay = Comparison::default();
+    // 31초 동안 59.5 Hz 공급을 가정하고 이전 144 Hz 경계에 맞춘 합성 시각이다.
+    for i in 0..1844_u64 {
+        let refresh = i * 288 / 119;
+        replay.observe(refresh * 10_000_000 / 144, 60, true);
+    }
+    assert_eq!(replay.counts(), [1652, 1782, 1844]);
+}

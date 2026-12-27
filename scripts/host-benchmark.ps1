@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead')]
+    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','TuneQhd','TuneFhd')]
     [string]$Suite = 'Quick',
     [ValidateSet('Static','Pattern','Development','Motion')]
     [string]$Scene = 'Pattern',
@@ -55,15 +55,17 @@ function Save-Samples($Process, $Path) {
     }
 }
 
-function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [switch]$Plain) {
+function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [switch]$Plain, [switch]$Nvidia) {
     $tag = "$trial-$Name"
     $flags = "--primary $Seconds --warmup 5"
     if (!$Plain) { $flags += ' --profile' }
+    if ($Nvidia) { $flags += ' --nvidia' }
     if ($Options) { $flags += " --encode $Options" }
     Write-Host "$tag mote-capture.exe $flags"
     if ($PlanOnly) { return }
     $prefix = Join-Path $folder $tag
     $flags | Set-Content "$prefix.args.txt"
+    [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() | Set-Content "$prefix.start-ms.txt"
     $p = Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $folder -NoNewWindow -PassThru -RedirectStandardOutput "$prefix.log" -RedirectStandardError "$prefix.err"
     try {
         # Windows PowerShell에서도 종료 코드 조회까지 프로세스 핸들을 유지한다.
@@ -89,6 +91,22 @@ $fhd = '--size 1920x1080 --bitrate 8000'
 $qhd = '--size 2560x1440 --bitrate 12000'
 for ($trial=1; $trial -le $Repeat; $trial++) {
     switch ($Suite) {
+        'Probe' {
+            Invoke-MoteCase 'wgc-before' ''
+            Invoke-MoteCase 'wgc-nvidia' '' -Nvidia
+            Invoke-MoteCase 'q60-default' "$qhd --fps 60"
+            Invoke-MoteCase 'q60-tolerant' "$qhd --fps 60 --tolerant"
+            Invoke-MoteCase 'f60-default' "$fhd --fps 60"
+            Invoke-MoteCase 'wgc-after' ''
+        }
+        { $_ -in 'TuneQhd','TuneFhd' } {
+            $size = if ($Suite -eq 'TuneQhd') { $qhd } else { $fhd }
+            foreach ($format in 'bgra','nv12') {
+                foreach ($preset in 'p3','p2','p1') {
+                    Invoke-MoteCase "$format-$preset" "$size --fps 60 --input $format --preset $preset"
+                }
+            }
+        }
         'Quick' {
             Invoke-MoteCase 'wgc' ''
             Invoke-MoteCase 'q60-old' "$qhd --fps 60 --legacy"

@@ -9,21 +9,33 @@ section{position:fixed;top:6%;left:5%;padding:2vw 3vw;background:#101b30ed;borde
 strong{display:block;font:600 5vw system-ui;color:#73e4d0}small{font-size:1.35vw}
 </style>
 <canvas></canvas>
-<section>Mote · 동적 화면 시험<strong>준비 중</strong><small>F11 전체 화면 · 브라우저 갱신 요청 기준 · 물리적 표시율은 별도 확인</small></section>
+<section>Mote · 동적 화면 시험<strong>준비 중</strong><small>F11 전체 화면 · 브라우저 갱신 요청 기준 · S 키로 최근 15분 갱신률 CSV 저장</small></section>
 <script>
 const canvas = document.querySelector('canvas')
 const ctx = canvas.getContext('2d', {alpha:false})
 const label = document.querySelector('strong')
-let start, last, total, count
+const rows = []
+let start, last, total, count, previous, maxGap
+addEventListener('keydown', e => {
+  if (e.code !== 'KeyS' || e.repeat || e.ctrlKey || e.metaKey || !rows.length) return
+  const link = document.createElement('a')
+  const csv = ['UnixMs,IntervalMs,Frames,Fps,MaxGapMs,Visible,Focused', ...rows].join('\n')
+  link.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}))
+  link.download = 'mote-refresh.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+})
 function reset() {
   canvas.width = Math.round(innerWidth * devicePixelRatio)
   canvas.height = Math.round(innerHeight * devicePixelRatio)
   start = last = undefined
-  count = total = 0
+  count = total = maxGap = 0
 }
 function draw(t) {
-  if (start === undefined) start = last = t
+  if (start === undefined) start = last = previous = t
   else { count++; total++ }
+  maxGap = Math.max(maxGap, t-previous)
+  previous = t
   const {width:w,height:h} = canvas
   ctx.fillStyle = '#101b30'
   ctx.fillRect(0,0,w,h)
@@ -34,7 +46,10 @@ function draw(t) {
   }
   if(t-last>=1000){
     label.textContent = (count*1000/(t-last)).toFixed(2)+' FPS · 평균 '+(total*1000/(t-start)).toFixed(2)
-    last=t; count=0
+    rows.push([Date.now(), (t-last).toFixed(2), count, (count*1000/(t-last)).toFixed(2),
+      maxGap.toFixed(2), Number(!document.hidden), Number(document.hasFocus())].join(','))
+    if (rows.length > 900) rows.shift()
+    last=t; count=maxGap=0
   }
   requestAnimationFrame(draw)
 }

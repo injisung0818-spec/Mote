@@ -49,7 +49,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Recurse apps/windows-host/third-party target/release/third-party
           Copy-Item scripts/host-benchmark.ps1,scripts/host-pattern.html target/release/
-          foreach ($suite in 'Quick','Matrix','LongFhd','LongQhd','File','Overhead') {
+          foreach ($suite in 'Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','TuneQhd','TuneFhd') {
             & ./target/release/host-benchmark.ps1 -Suite $suite -PlanOnly
           }
       - name: Windows 테스트 실행 파일 보관
