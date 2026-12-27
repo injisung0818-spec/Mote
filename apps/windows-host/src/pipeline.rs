@@ -3,7 +3,7 @@ use mote_capture::{
     gpu::Input,
     nvenc,
     options::Settings,
-    profile::Times,
+    profile::{Point, Times},
     stream::{Comparison, EncodedFrame, Output, Pacer},
 };
 use rusty_nvenc::{Encoder, TextureFrame};
@@ -12,7 +12,36 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Default, Copy, Clone)]
+struct Sample {
+    point: Point,
+    index: u32,
+    idr: bool,
+    prepare: Duration,
+    submit: Duration,
+    wait: Duration,
+}
+impl Sample {
+    fn total(self) -> Duration {
+        self.prepare + self.submit + self.wait
+    }
+    fn report(self, label: &str) {
+        self.point.print(label);
+        println!(
+            "제출 번호 {} IDR {} | 입력 준비 {:?} 제출 {:?} 대기·Lock {:?} 합계 {:?}",
+            self.index,
+            self.idr,
+            self.prepare,
+            self.submit,
+            self.wait,
+            self.total()
+        );
+    }
+}
+
 pub struct Pipeline {
+    peak: Sample,
+    slow_submit: Sample,
     // 먼저 인코더를 내려 매핑과 등록을 해제한 다음 입력 텍스처를 해제한다.
     encoder: Encoder,
     input: Input,
@@ -74,6 +103,8 @@ impl Pipeline {
             settings.direct_view
         );
         Ok(Self {
+            peak: Sample::default(),
+            slow_submit: Sample::default(),
             encoder,
             input,
             output,
@@ -148,7 +179,7 @@ impl Pipeline {
             self.sent += 1
         }
         // 출력 버퍼가 잠긴 동안에만 압축 AU를 빌린다. 소비자 오류도 잠금 해제 후 전파한다.
-        let (acquired, consumed, result) = self
+        let (acquired, consumed, result, index, idr) = self
             .encoder
             .receive_packet_with(|packet| {
                 let acquired = Instant::now();
@@ -164,7 +195,13 @@ impl Pipeline {
                         keyframe: packet.keyframe,
                     })
                 };
-                (acquired, Instant::now(), result)
+                (
+                    acquired,
+                    Instant::now(),
+                    result,
+                    packet.frame_index,
+                    packet.keyframe,
+                )
             })
             .map_err(|e| format!("NVENC 출력 수신 실패: {e}"))?
             .ok_or("즉시 출력이 없습니다. 지연 프레임이 필요한 설정은 지원하지 않습니다.")?;
@@ -174,6 +211,20 @@ impl Pipeline {
             self.submit.record(sent - submit);
             self.complete.record(acquired - start);
             if detail {
+                let sample = Sample {
+                    point: frame.point,
+                    index,
+                    idr,
+                    prepare: submit - start,
+                    submit: sent - submit,
+                    wait: acquired - sent,
+                };
+                if sample.total() > self.peak.total() {
+                    self.peak = sample
+                }
+                if sample.submit > self.slow_submit.submit {
+                    self.slow_submit = sample
+                }
                 self.prepare.record(submit - start);
                 self.lock.record(acquired - sent);
                 self.consumer.record(consumed - acquired);
@@ -237,7 +288,13 @@ impl Pipeline {
             bytes as f64 * 8. / seconds / 1000.
         );
         if self.profile {
-            self.comparison.report()
+            self.comparison.report();
+            if frames > 0 {
+                self.peak.report("최대 전체 처리 표본");
+                if self.peak.index != self.slow_submit.index {
+                    self.slow_submit.report("최대 제출 표본")
+                }
+            }
         }
         self.input.profile.report();
         for (label, timing) in [

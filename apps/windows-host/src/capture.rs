@@ -3,7 +3,7 @@ use crate::metrics::{Action, Metrics, classify};
 use mote_capture::{
     notify::{CAPACITY, Notifications},
     options::Options,
-    profile::{Clock, Times},
+    profile::{Clock, Point, Times, frame_age},
 };
 use std::{
     sync::{
@@ -38,6 +38,7 @@ use windows::{
         },
         System::{
             Console::{CTRL_C_EVENT, SetConsoleCtrlHandler},
+            Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
             WinRT::{
                 Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
                 Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -55,6 +56,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 pub struct Frame<'a> {
     pub texture: &'a ID3D11Texture2D,
+    pub point: Point,
     pub pts: u64,
     pub measured: bool,
     pub width: u32,
@@ -66,6 +68,10 @@ pub struct Frame<'a> {
 struct Stats {
     metrics: Metrics,
     clock: Clock,
+    current: Point,
+    peak_gap: Point,
+    frequency: i64,
+    ages: Times,
     callback: Times,
     received: Times,
     get: Times,
@@ -135,7 +141,7 @@ pub fn run(options: Options) -> Result<()> {
     }
     let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
     let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
-    let native = if options.encode.is_some() {
+    let native = if options.encode.is_some() || options.nvidia {
         #[cfg(target_arch = "x86_64")]
         {
             mote_capture::nvenc::nvidia_device()?
@@ -145,6 +151,13 @@ pub fn run(options: Options) -> Result<()> {
     } else {
         device()?
     };
+    let dxgi: IDXGIDevice = native.cast()?;
+    let desc = unsafe { dxgi.GetAdapter()?.GetDesc()? };
+    println!(
+        "WGC 어댑터 {} | NVIDIA 명시 선택 {}",
+        String::from_utf16_lossy(&desc.Description).trim_end_matches('\0'),
+        options.nvidia || options.encode.is_some()
+    );
     let device = project(&native)?;
     let size = item.Size()?;
     if size.Width <= 0 || size.Height <= 0 {
@@ -201,6 +214,9 @@ impl Source {
         let mut closed_token = None;
         let mut registered = false;
         let mut stats = Stats::default();
+        if options.profile && unsafe { QueryPerformanceFrequency(&mut stats.frequency) }.is_err() {
+            stats.frequency = 0;
+        }
 
         let result = (|| -> Result<()> {
             let wake = ready.clone();
@@ -252,14 +268,14 @@ impl Source {
                 match notification {
                     Some((arrival, measured)) => {
                         if measured {
+                            stats.current.offset = received.saturating_duration_since(start);
+                            stats.current.queue = received.saturating_duration_since(arrival);
                             if let Some(previous) = stats.last.replace(arrival) {
-                                stats
-                                    .callback
-                                    .record(arrival.saturating_duration_since(previous))
+                                stats.current.callback_gap =
+                                    arrival.saturating_duration_since(previous);
+                                stats.callback.record(stats.current.callback_gap)
                             }
-                            stats
-                                .received
-                                .record(received.saturating_duration_since(arrival));
+                            stats.received.record(stats.current.queue);
                         }
                         self.acquire(
                             &mut size,
@@ -286,6 +302,7 @@ impl Source {
                                 Ok(())
                             },
                         )?;
+                        stats.current.prior_work = received.elapsed();
                     }
                     None => unsafe { self.native.GetDeviceRemovedReason()? },
                 }
@@ -320,6 +337,12 @@ impl Source {
                 ("텍스처 획득·검증", &stats.texture),
             ] {
                 times.print(label)
+            }
+            if options.profile {
+                stats.ages.print("QPC 합성→프레임 획득");
+                if !stats.peak_gap.pts_gap.is_zero() {
+                    stats.peak_gap.print("최대 PTS 간격 표본")
+                }
             }
             let metrics = &stats.metrics;
             let summary = metrics
@@ -410,7 +433,19 @@ fn inspect(
         if profile {
             stats.timestamp.record(stamp.elapsed())
         }
-        stats.clock.observe(pts);
+        stats.current.pts_gap = stats.clock.observe(pts).unwrap_or_default();
+        if profile {
+            let mut counter = 0;
+            stats.current.age = unsafe { QueryPerformanceCounter(&mut counter) }
+                .ok()
+                .and_then(|_| frame_age(counter, stats.frequency, pts));
+            if let Some(age) = stats.current.age {
+                stats.ages.record(age)
+            }
+            if stats.current.pts_gap > stats.peak_gap.pts_gap {
+                stats.peak_gap = stats.current
+            }
+        }
     }
     let content = frame.ContentSize()?;
     if measured && content != size {
@@ -443,6 +478,7 @@ fn inspect(
         }
     }
     consume(Frame {
+        point: stats.current,
         pts,
         measured,
         texture: &texture,

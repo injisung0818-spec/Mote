@@ -1,4 +1,4 @@
-//! NVIDIA 어댑터 탐색과 H.264 인코더 초기화. 캡처 전용 경로에서는 호출하지 않는다.
+//! NVIDIA 어댑터 탐색과 H.264 인코더 초기화. 캡처 단독 비교에서는 장치만 선택한다.
 use crate::options::{Format, Settings};
 use rusty_nvenc::{
     BufferFormat, Codec, Config, D3d11Device, Driver, Encoder, PixelFormat, Preset, RateControl,

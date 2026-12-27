@@ -86,21 +86,58 @@ pub struct Clock {
     pub intervals: Times,
 }
 impl Clock {
-    pub fn observe(&mut self, pts: u64) {
+    pub fn observe(&mut self, pts: u64) -> Option<Duration> {
+        let previous = self.last;
         if let Some(last) = self.last {
             if last == pts {
                 self.duplicates += 1;
-                return;
+                return None;
             }
             if last > pts {
                 self.backwards += 1;
-                return;
+                return None;
             }
             self.intervals
                 .record(Duration::from_nanos((pts - last).saturating_mul(100)))
         }
         self.last = Some(pts);
         self.unique += 1;
+        previous.map(|last| Duration::from_nanos((pts - last).saturating_mul(100)))
+    }
+}
+
+/// WGC와 같은 QPC 기준을 100 ns 단위로 맞춘 뒤 차이만 노출한다.
+pub fn frame_age(counter: i64, frequency: i64, pts: u64) -> Option<Duration> {
+    if frequency <= 0 || counter < 0 {
+        return None;
+    }
+    let now = u128::from(counter as u64) * 10_000_000 / frequency as u128;
+    Some(Duration::from_nanos(
+        u64::try_from(now.checked_sub(u128::from(pts))?.checked_mul(100)?).ok()?,
+    ))
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Point {
+    pub offset: Duration,
+    pub callback_gap: Duration,
+    pub queue: Duration,
+    pub pts_gap: Duration,
+    pub age: Option<Duration>,
+    pub prior_work: Duration,
+}
+
+impl Point {
+    pub fn print(&self, reason: &str) {
+        println!(
+            "{reason} | 측정 시작 후 {:.4}초 | PTS 간격 {:?} | 콜백 간격 {:?} | 알림 대기 {:?} | 합성→획득 {:?} | 직전 처리 {:?}",
+            self.offset.as_secs_f64(),
+            self.pts_gap,
+            self.callback_gap,
+            self.queue,
+            self.age,
+            self.prior_work
+        );
     }
 }
 
@@ -108,10 +145,20 @@ impl Clock {
 mod tests {
     use super::*;
     #[test]
+    fn qpc_matches_pts_units() {
+        assert_eq!(
+            frame_age(24_000_000, 12_000_000, 19_990_000),
+            Some(Duration::from_millis(1))
+        );
+        for (count, freq, pts) in [(0, 0, 0), (-1, 1, 1), (1, 10_000_000, 2)] {
+            assert_eq!(frame_age(count, freq, pts), None)
+        }
+    }
+    #[test]
     fn gaps_do_not_invent_frames() {
         let mut clock = Clock::default();
         for pts in [10, 10, 9, 166677, 10_166_677] {
-            clock.observe(pts)
+            let _ = clock.observe(pts);
         }
         assert_eq!((clock.unique, clock.duplicates, clock.backwards), (3, 1, 1));
         assert_eq!(clock.intervals.percentile(50), 16.66);
