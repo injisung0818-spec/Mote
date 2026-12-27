@@ -205,3 +205,40 @@ fn rejects_reordered_or_resized_au_before_consumption() {
     assert_eq!(output.frames, 1);
     output.push(frame(NEXT, 2, false)).unwrap();
 }
+
+#[test]
+fn paired_pacing_replays_the_same_clock_and_excludes_warmup() {
+    use mote_capture::stream::Comparison;
+    for fps in [30, 60] {
+        let mut replay = Comparison::default();
+        for i in 0..=600u64 {
+            let pts = i * 10_000_000 / fps as u64
+                + if i % 2 == 0 {
+                    3_000_000 / fps as u64
+                } else {
+                    0
+                };
+            replay.observe(pts, fps, i > 0);
+            replay.observe(pts, fps, i > 0);
+        }
+        assert_eq!(replay.counts(), [300, 300, 600]);
+        assert_eq!((replay.gained, replay.lost), (300, 0));
+    }
+}
+#[test]
+fn tolerant_does_not_burst_after_a_gap_or_exceed_rate_budget() {
+    for fps in [30, 60] {
+        let mut limiter = Pacer::tolerant();
+        for i in 0..100 {
+            let count = (0..144)
+                .filter(|k| limiter.accept(i * 10_000_000 + k * 10_000_000 / 144, fps))
+                .count();
+            assert_eq!(count, fps as usize);
+        }
+        assert!(limiter.accept(2_000_000_000, fps));
+        assert!(!limiter.accept(2_000_000_010, fps));
+        assert!(!limiter.accept(2_000_000_000, fps));
+    }
+    assert!(cli("--primary 31 --encode --legacy --tolerant").is_err());
+    assert!(cli("--primary 31 --nvidia").unwrap().nvidia);
+}

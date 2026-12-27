@@ -4,7 +4,7 @@ use mote_capture::{
     nvenc,
     options::Settings,
     profile::Times,
-    stream::{EncodedFrame, Output, Pacer},
+    stream::{Comparison, EncodedFrame, Output, Pacer},
 };
 use rusty_nvenc::{Encoder, TextureFrame};
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ pub struct Pipeline {
     input: Input,
     output: Output,
     pacer: Pacer,
+    comparison: Comparison,
     size: (u32, u32),
     fps: u32,
     skipped: u64,
@@ -65,8 +66,10 @@ impl Pipeline {
             "FPS 제한 {} | 직접 영상 입력 뷰 요청 {}",
             if settings.legacy {
                 "기존"
+            } else if settings.tolerant {
+                "완화 45%"
             } else {
-                "시각 보정"
+                "시각 보정 25%"
             },
             settings.direct_view
         );
@@ -74,8 +77,11 @@ impl Pipeline {
             encoder,
             input,
             output,
+            comparison: Comparison::default(),
             pacer: if settings.legacy {
                 Pacer::legacy()
+            } else if settings.tolerant {
+                Pacer::tolerant()
             } else {
                 Pacer::default()
             },
@@ -112,6 +118,9 @@ impl Pipeline {
         }
         if detail {
             self.decision.record(decision.elapsed())
+        }
+        if self.profile {
+            self.comparison.observe(pts, self.fps, measured)
         }
         if !accept {
             if measured {
@@ -227,6 +236,9 @@ impl Pipeline {
             bytes,
             bytes as f64 * 8. / seconds / 1000.
         );
+        if self.profile {
+            self.comparison.report()
+        }
         self.input.profile.report();
         for (label, timing) in [
             ("FPS 판단", &self.decision),

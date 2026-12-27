@@ -1,3 +1,4 @@
+use crate::profile::Times;
 use std::{
     fs::File,
     io::{self, Write},
@@ -8,10 +9,19 @@ use std::{
 #[derive(Default)]
 pub struct Pacer {
     next: u128,
+    tolerant: bool,
+    previous: Option<u128>,
     legacy: Option<Slots>,
 }
 
 impl Pacer {
+    pub fn tolerant() -> Self {
+        Self {
+            tolerant: true,
+            ..Self::default()
+        }
+    }
+
     pub fn legacy() -> Self {
         Self {
             legacy: Some(Slots::default()),
@@ -25,16 +35,94 @@ impl Pacer {
         }
         const PERIOD: u128 = 10_000_000;
         let time = u128::from(pts) * u128::from(fps);
-        // 최대 1/4 주기의 조기 도착만 허용한다. 늦은 뒤에는 과거 슬롯을 몰아서 보내지 않는다.
-        if time + PERIOD / 4 < self.next {
+        // 조기 도착 허용과 지연 후 기준선 재설정에 같은 폭을 적용한다. 과거 슬롯은 보충하지 않는다.
+        let tolerance = if self.tolerant {
+            PERIOD * 45 / 100
+        } else {
+            PERIOD / 4
+        };
+        // 목표 두 배 이상의 밀집 입력에서는 조기 허용이 다음 구간을 선점하지 않게 한다.
+        let early = if self.tolerant
+            && self
+                .previous
+                .replace(time)
+                .is_some_and(|prev| time.saturating_sub(prev) <= PERIOD / 2 + u128::from(fps))
+        {
+            u128::from(fps)
+        } else {
+            tolerance
+        };
+        if time + early < self.next {
             return false;
         }
-        self.next = if self.next == 0 || time > self.next + PERIOD / 4 {
+        self.next = if self.next == 0 || time > self.next + tolerance {
             time
         } else {
             self.next
         } + PERIOD;
         true
+    }
+}
+
+/// 실제 제출은 하나의 정책만 수행한다. 나머지는 같은 PTS로 선별 결과만 대조한다.
+pub struct Comparison {
+    gates: [Pacer; 3],
+    accepted: [u64; 3],
+    rejected: [Times; 3],
+    previous: Option<u64>,
+    pub gained: u64,
+    pub lost: u64,
+}
+impl Default for Comparison {
+    fn default() -> Self {
+        Self {
+            gates: [Pacer::legacy(), Pacer::default(), Pacer::tolerant()],
+            accepted: [0; 3],
+            rejected: Default::default(),
+            previous: None,
+            gained: 0,
+            lost: 0,
+        }
+    }
+}
+impl Comparison {
+    pub fn observe(&mut self, pts: u64, fps: u32, measure: bool) {
+        if self.previous.is_some_and(|v| pts <= v) {
+            return;
+        }
+        let gap = pts - self.previous.replace(pts).unwrap_or(pts);
+        let decisions = self.gates.each_mut().map(|g| g.accept(pts, fps));
+        if measure {
+            for (i, take) in decisions.into_iter().enumerate() {
+                if take {
+                    self.accepted[i] += 1
+                } else {
+                    self.rejected[i]
+                        .record(std::time::Duration::from_nanos(gap.saturating_mul(100)))
+                }
+            }
+            self.gained += u64::from(decisions[2] && !decisions[1]);
+            self.lost += u64::from(!decisions[2] && decisions[1]);
+        }
+    }
+    pub fn counts(&self) -> [u64; 3] {
+        self.accepted
+    }
+    pub fn report(&self) {
+        println!(
+            "동일 PTS 선별 장수 [기존, 기본, 완화] {:?} | 기본 대비 완화 추가 {} 제외 {}",
+            self.accepted, self.gained, self.lost
+        );
+        for (label, t) in [
+            "기존 제외 직전 PTS 간격",
+            "기본 제외 직전 PTS 간격",
+            "완화 제외 직전 PTS 간격",
+        ]
+        .into_iter()
+        .zip(&self.rejected)
+        {
+            t.print(label)
+        }
     }
 }
 
