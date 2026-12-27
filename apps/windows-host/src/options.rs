@@ -9,6 +9,7 @@ pub enum Format {
 }
 
 pub struct Options {
+    pub trace: bool,
     pub min_update_ms: Option<u32>,
     pub nvidia: bool,
     pub warmup: Duration,
@@ -32,7 +33,7 @@ pub struct Settings {
     pub output: Option<PathBuf>,
 }
 
-pub const USAGE: &str = "사용법: mote-capture --primary <초(1~600 또는 1800)> [--warmup 초] [--profile] [--nvidia] [--min-update-ms 0|8|16] [--encode [--legacy|--tolerant] [--direct-view] [--input auto|bgra|nv12] [--codec h264] [--size 1920x1080|2560x1440] [--fps 30|60] [--bitrate kbps] [--gop 프레임] [--preset p1|p2|p3|p4] [--tuning ll|ull] [--output 파일.h264]]";
+pub const USAGE: &str = "사용법: mote-capture --primary <초(1~600 또는 1800)> [--warmup 초] [--profile] [--wgc-trace] [--nvidia] [--min-update-ms 0|8|16] [--encode [--legacy|--tolerant] [--direct-view] [--input auto|bgra|nv12] [--codec h264] [--size 1920x1080|2560x1440] [--fps 30|60] [--bitrate kbps] [--gop 프레임] [--preset p1|p2|p3|p4] [--tuning ll|ull] [--output 파일.h264]]";
 
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static str> {
     if args.next().as_deref() != Some("--primary") {
@@ -46,6 +47,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
     let limit = Duration::from_secs(seconds);
     let mut warmup = Duration::ZERO;
     let mut profile = false;
+    let mut trace = false;
     let mut min_update_ms = None;
     let mut nvidia = false;
     let mut seen = HashSet::new();
@@ -55,6 +57,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
                 limit,
                 warmup,
                 profile,
+                trace,
                 min_update_ms,
                 nvidia,
                 encode: None,
@@ -73,6 +76,10 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
                 });
             }
             "--nvidia" => nvidia = true,
+            "--wgc-trace" => {
+                trace = true;
+                profile = true;
+            }
             "--profile" => profile = true,
             "--warmup" => {
                 warmup = Duration::from_secs(
@@ -169,6 +176,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
         limit,
         warmup,
         profile,
+        trace,
         min_update_ms,
         nvidia,
         encode: Some(config),
@@ -181,6 +189,13 @@ mod tests {
 
     #[test]
     fn update_interval_is_explicit_and_independent_of_encoder() {
+        let trace = parse(
+            "--primary 31 --wgc-trace"
+                .split_whitespace()
+                .map(String::from),
+        )
+        .unwrap();
+        assert!(trace.profile && trace.trace && trace.min_update_ms.is_none());
         let read =
             |args: &str| parse(args.split_whitespace().map(String::from)).map(|o| o.min_update_ms);
         assert_eq!(read("--primary 31 --profile"), Ok(None));

@@ -14,7 +14,7 @@ pub struct Counts {
 }
 #[derive(Default)]
 struct State {
-    queue: VecDeque<(Instant, bool)>,
+    queue: VecDeque<(Instant, bool, Option<i64>)>,
     counts: Counts,
 }
 #[derive(Default)]
@@ -23,7 +23,7 @@ pub struct Notifications {
     wake: Condvar,
 }
 impl Notifications {
-    pub fn push(&self, time: Instant, measure: bool) {
+    pub fn push(&self, time: Instant, measure: bool, qpc: Option<i64>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if measure {
             s.counts.arrivals += 1;
@@ -34,14 +34,14 @@ impl Notifications {
             }
             return;
         }
-        s.queue.push_back((time, measure));
+        s.queue.push_back((time, measure, qpc));
         if measure {
             s.counts.peak = s.counts.peak.max(s.queue.len())
         }
         drop(s);
         self.wake.notify_one();
     }
-    pub fn take(&self, timeout: Duration) -> Option<(Instant, bool)> {
+    pub fn take(&self, timeout: Duration) -> Option<(Instant, bool, Option<i64>)> {
         let s = self.state.lock().unwrap();
         let (mut s, _) = self
             .wake
@@ -60,9 +60,9 @@ mod tests {
     fn bounded_fifo_excludes_warmup() {
         let q = Notifications::default();
         let now = Instant::now();
-        q.push(now, false);
-        q.push(now, true);
-        q.push(now, true);
+        q.push(now, false, None);
+        q.push(now, true, Some(42));
+        q.push(now, true, Some(43));
         assert_eq!(
             q.counts(),
             Counts {
@@ -71,8 +71,8 @@ mod tests {
                 peak: 2
             }
         );
-        assert_eq!(q.take(Duration::ZERO), Some((now, false)));
-        assert_eq!(q.take(Duration::ZERO), Some((now, true)));
+        assert_eq!(q.take(Duration::ZERO), Some((now, false, None)));
+        assert_eq!(q.take(Duration::ZERO), Some((now, true, Some(42))));
         assert!(q.take(Duration::ZERO).is_none());
     }
 }

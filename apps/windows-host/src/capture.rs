@@ -3,7 +3,7 @@ use crate::metrics::{Action, Metrics, classify};
 use mote_capture::{
     notify::{CAPACITY, Notifications},
     options::Options,
-    profile::{Clock, Point, Times, frame_age},
+    profile::{Clock, Point, Times, frame_delta},
 };
 use std::{
     sync::{
@@ -64,8 +64,32 @@ pub struct Frame<'a> {
     pub format: DXGI_FORMAT,
 }
 
+fn qpc() -> Option<i64> {
+    let mut value = 0;
+    unsafe { QueryPerformanceCounter(&mut value) }
+        .ok()
+        .map(|_| value)
+}
+
+const TRACE_LIMIT: usize = 16_384;
+
+#[derive(Default)]
+struct Sample {
+    callback: Option<i64>,
+    acquired: Option<i64>,
+    pts: u64,
+    width: i32,
+    height: i32,
+    texture_ns: Option<u128>,
+}
+
 #[derive(Default)]
 struct Stats {
+    rows: Vec<Sample>,
+    callback_qpc: Option<i64>,
+    acquired_qpc: Option<i64>,
+    negative: u64,
+    missing: u64,
     metrics: Metrics,
     clock: Clock,
     current: Point,
@@ -259,6 +283,10 @@ impl Source {
             stats.frequency = 0;
         }
 
+        let trace = options.trace;
+        if trace {
+            stats.rows.reserve_exact(TRACE_LIMIT);
+        }
         let result = (|| -> Result<()> {
             let report_interval = options.profile || options.min_update_ms.is_some();
             if report_interval {
@@ -275,7 +303,9 @@ impl Source {
                     {
                         return Ok(());
                     }
-                    wake.push(now, clock.get().is_some_and(|start| now >= *start));
+                    let measured = clock.get().is_some_and(|start| now >= *start);
+                    let timestamp = if trace && measured { qpc() } else { None };
+                    wake.push(now, measured, timestamp);
                     Ok(())
                 },
             ))?);
@@ -319,7 +349,8 @@ impl Source {
                     return Err("캡처 대상이 닫히거나 변경되었습니다. 주 모니터를 확인한 뒤 다시 실행하세요.".into());
                 }
                 match notification {
-                    Some((arrival, measured)) => {
+                    Some((arrival, measured, timestamp)) => {
+                        stats.callback_qpc = timestamp;
                         if measured {
                             stats.current.offset = received.saturating_duration_since(start);
                             stats.current.queue = received.saturating_duration_since(arrival);
@@ -392,7 +423,11 @@ impl Source {
                 times.print(label)
             }
             if options.profile {
-                stats.ages.print("QPC 합성→프레임 획득");
+                println!(
+                    "QPC 주파수 {} Hz | 획득−PTS 음수 {} | 시각 변환 실패 {}",
+                    stats.frequency, stats.negative, stats.missing
+                );
+                stats.ages.print("QPC 합성→프레임 획득 (비음수)");
                 if !stats.peak_gap.pts_gap.is_zero() {
                     stats.peak_gap.print("최대 PTS 간격 표본")
                 }
@@ -417,6 +452,26 @@ impl Source {
         let unregister = registered
             .then(|| unsafe { SetConsoleCtrlHandler(Some(interrupt), false) })
             .transpose();
+        // 캡처 종료 후에만 출력한다. 알림과 프레임의 연결은 FIFO 순서에 의한 추정이다.
+        if trace {
+            println!(
+                "WGC 추적 {}건 | 상한 초과 {}건",
+                stats.rows.len(),
+                stats.acquired.saturating_sub(stats.rows.len() as u64)
+            );
+            println!("WGC_TRACE,index,callbackQpc,acquiredQpc,pts100ns,width,height,textureNs");
+            for (i, row) in stats.rows.iter().enumerate() {
+                println!(
+                    "WGC_TRACE,{i},{},{},{},{},{},{}",
+                    row.callback.unwrap_or(-1),
+                    row.acquired.unwrap_or(-1),
+                    row.pts,
+                    row.width,
+                    row.height,
+                    row.texture_ns.map_or(-1, |n| n as i128)
+                );
+            }
+        }
         result?;
         arrived?;
         closed?;
@@ -449,7 +504,9 @@ impl Source {
         if measured {
             stats.acquired += 1;
             if profile {
-                stats.get.record(start.elapsed())
+                let elapsed = start.elapsed();
+                stats.acquired_qpc = qpc();
+                stats.get.record(elapsed)
             }
         }
         let action = inspect(&frame, *size, start, stats, measured, profile, consume);
@@ -488,10 +545,20 @@ fn inspect(
         }
         stats.current.pts_gap = stats.clock.observe(pts).unwrap_or_default();
         if profile {
-            let mut counter = 0;
-            stats.current.age = unsafe { QueryPerformanceCounter(&mut counter) }
-                .ok()
-                .and_then(|_| frame_age(counter, stats.frequency, pts));
+            stats.current.age = match stats
+                .acquired_qpc
+                .and_then(|counter| frame_delta(counter, stats.frequency, pts))
+            {
+                Some(delta) if delta < 0 => {
+                    stats.negative += 1;
+                    None
+                }
+                Some(delta) => u64::try_from(delta * 100).ok().map(Duration::from_nanos),
+                None => {
+                    stats.missing += 1;
+                    None
+                }
+            };
             if let Some(age) = stats.current.age {
                 stats.ages.record(age)
             }
@@ -501,6 +568,19 @@ fn inspect(
         }
     }
     let content = frame.ContentSize()?;
+    let sample = if measured && stats.rows.capacity() > 0 && stats.rows.len() < TRACE_LIMIT {
+        stats.rows.push(Sample {
+            callback: stats.callback_qpc,
+            acquired: stats.acquired_qpc,
+            pts,
+            width: content.Width,
+            height: content.Height,
+            texture_ns: None,
+        });
+        stats.rows.last_mut()
+    } else {
+        None
+    };
     if measured && content != size {
         stats.invalid += 1
     }
@@ -527,7 +607,11 @@ fn inspect(
     if measured {
         stats.metrics.record(start.elapsed());
         if profile {
-            stats.texture.record(texture_start.elapsed())
+            let elapsed = texture_start.elapsed();
+            stats.texture.record(elapsed);
+            if let Some(row) = sample {
+                row.texture_ns = Some(elapsed.as_nanos());
+            }
         }
     }
     consume(Frame {

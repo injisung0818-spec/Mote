@@ -106,15 +106,17 @@ impl Clock {
     }
 }
 
-/// WGC와 같은 QPC 기준을 100 ns 단위로 맞춘 뒤 차이만 노출한다.
-pub fn frame_age(counter: i64, frequency: i64, pts: u64) -> Option<Duration> {
+/// 획득 시각과 합성 PTS의 차이를 부호 있는 100 ns 단위로 유지한다.
+pub fn frame_delta(counter: i64, frequency: i64, pts: u64) -> Option<i128> {
     if frequency <= 0 || counter < 0 {
         return None;
     }
-    let now = u128::from(counter as u64) * 10_000_000 / frequency as u128;
-    Some(Duration::from_nanos(
-        u64::try_from(now.checked_sub(u128::from(pts))?.checked_mul(100)?).ok()?,
-    ))
+    Some(i128::from(counter) * 10_000_000 / i128::from(frequency) - i128::from(pts))
+}
+
+pub fn frame_age(counter: i64, frequency: i64, pts: u64) -> Option<Duration> {
+    let delta = frame_delta(counter, frequency, pts)?;
+    Some(Duration::from_nanos(u64::try_from(delta * 100).ok()?))
 }
 
 #[derive(Default, Clone, Copy)]
@@ -150,6 +152,8 @@ mod tests {
             frame_age(24_000_000, 12_000_000, 19_990_000),
             Some(Duration::from_millis(1))
         );
+        assert_eq!(frame_delta(1, 10_000_000, 2), Some(-1));
+        assert_eq!(frame_delta(1, 0, 2), None);
         for (count, freq, pts) in [(0, 0, 0), (-1, 1, 1), (1, 10_000_000, 2)] {
             assert_eq!(frame_age(count, freq, pts), None)
         }
