@@ -1,14 +1,19 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','TuneQhd','TuneFhd')]
+    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','Refresh','TuneQhd','TuneFhd')]
     [string]$Suite = 'Quick',
     [ValidateSet('Static','Pattern','Development','Motion')]
     [string]$Scene = 'Pattern',
     [ValidateRange(1,3)][int]$Repeat = 1,
     [switch]$PlanOnly,
-    [switch]$NoCounters
+    [switch]$NoCounters,
+    [ValidateSet('default','0','8','16')]
+    [string]$Interval = 'default'
 )
 $ErrorActionPreference = 'Stop'
+if ($Suite -ne 'Refresh' -and $PSBoundParameters.ContainsKey('Interval')) {
+    throw 'Interval은 Refresh 시험에서만 지원합니다.'
+}
 $exe = Join-Path $PSScriptRoot 'mote-capture.exe'
 $folder = Join-Path $PSScriptRoot ("results-{0}-{1}-{2}" -f $Scene,$Suite,(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (!$PlanOnly) {
@@ -18,6 +23,10 @@ if (!$PlanOnly) {
     Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
         Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate |
         Export-Csv (Join-Path $folder 'display.csv') -Encoding UTF8 -NoTypeInformation
+    if ($Suite -eq 'Refresh') {
+        Write-Host '8초 안에 주 모니터의 Chrome 패턴으로 복귀하고 F11 전체 화면을 유지하세요.'
+        Start-Sleep -Seconds 8
+    }
     [Environment]::OSVersion.Version.ToString() | Set-Content (Join-Path $folder 'windows.txt')
 }
 
@@ -60,6 +69,10 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
     $flags = "--primary $Seconds --warmup 5"
     if (!$Plain) { $flags += ' --profile' }
     if ($Nvidia) { $flags += ' --nvidia' }
+    if ($Suite -eq 'Refresh') {
+        $flags += ' --wgc-trace'
+        if ($Interval -ne 'default') { $flags += " --min-update-ms $Interval" }
+    }
     if ($Options) { $flags += " --encode $Options" }
     Write-Host "$tag mote-capture.exe $flags"
     if ($PlanOnly) { return }
@@ -81,7 +94,7 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
         $p.Dispose()
     }
     $code | Set-Content "$prefix.exit.txt"
-    Get-Content -Encoding UTF8 "$prefix.log"
+    Get-Content -Encoding UTF8 "$prefix.log" | Where-Object { $_ -notlike 'WGC_TRACE,*' }
     if ($code -ne 0) {
         Get-Content -Encoding UTF8 "$prefix.err"
         throw "$tag 종료 코드 $code"
@@ -91,6 +104,10 @@ $fhd = '--size 1920x1080 --bitrate 8000'
 $qhd = '--size 2560x1440 --bitrate 12000'
 for ($trial=1; $trial -le $Repeat; $trial++) {
     switch ($Suite) {
+        'Refresh' {
+            Invoke-MoteCase "wgc-$Interval" '' -Nvidia
+            Invoke-MoteCase "q60-$Interval" "$qhd --fps 60"
+        }
         'Probe' {
             Invoke-MoteCase 'wgc-before' ''
             Invoke-MoteCase 'wgc-nvidia' '' -Nvidia
@@ -135,4 +152,7 @@ for ($trial=1; $trial -le $Repeat; $trial++) {
             Invoke-MoteCase 'file' "$qhd --fps 60 --output capture-optimized-$trial.h264"
         }
     }
+}
+if ($Suite -eq 'Refresh' -and !$PlanOnly) {
+    Write-Host 'Chrome에서 S를 눌러 저장한 mote-refresh.csv를 이번 결과 폴더에 넣으세요.'
 }
