@@ -58,6 +58,9 @@ pub struct Pipeline {
     warm_bytes: u64,
     warm_idrs: u64,
     sent: u64,
+    last_submit: Option<Instant>,
+    submit_intervals: Times,
+    short_intervals: u64,
     locked: u64,
     decision: Times,
     prepare: Times,
@@ -126,6 +129,9 @@ impl Pipeline {
             warm_bytes: 0,
             warm_idrs: 0,
             sent: 0,
+            last_submit: None,
+            submit_intervals: Times::default(),
+            short_intervals: 0,
             locked: 0,
             decision: Times::default(),
             prepare: Times::default(),
@@ -211,6 +217,12 @@ impl Pipeline {
             self.submit.record(sent - submit);
             self.complete.record(acquired - start);
             if detail {
+                if let Some(last) = self.last_submit.replace(submit) {
+                    let interval = submit - last;
+                    self.submit_intervals.record(interval);
+                    self.short_intervals +=
+                        u64::from(interval.as_nanos() * u128::from(self.fps) * 2 < 1_000_000_000);
+                }
                 let sample = Sample {
                     point: frame.point,
                     index,
@@ -289,6 +301,8 @@ impl Pipeline {
         );
         if self.profile {
             self.comparison.report();
+            self.submit_intervals.print("실제 제출 시작 간격");
+            println!("목표 반 주기 미만 제출 간격 {}건", self.short_intervals);
             if frames > 0 {
                 self.peak.report("최대 전체 처리 표본");
                 if self.peak.index != self.slow_submit.index {
