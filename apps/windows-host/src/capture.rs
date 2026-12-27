@@ -177,6 +177,47 @@ pub fn run(options: Options) -> Result<()> {
     Ok(close?)
 }
 
+// windows-rs의 속성 조회가 IGraphicsCaptureSession5를 런타임에 질의한다.
+fn read_interval(session: &GraphicsCaptureSession, phase: &str) -> windows::core::Result<i64> {
+    let value = session.MinUpdateInterval().map(|span| span.Duration);
+    match &value {
+        Ok(ticks) => println!(
+            "WGC MinUpdateInterval {phase} 조회 성공 {ticks} × 100ns ({:.4} ms)",
+            *ticks as f64 / 10_000.0
+        ),
+        Err(e) => println!(
+            "WGC MinUpdateInterval {phase} 조회 실패 HRESULT {:#010X}",
+            e.code().0
+        ),
+    }
+    value
+}
+
+fn configure_interval(session: &GraphicsCaptureSession, request: Option<u32>) -> Result<()> {
+    let initial = read_interval(session, "초기");
+    let Some(ms) = request else {
+        println!("WGC MinUpdateInterval 기본값 유지");
+        return Ok(());
+    };
+    println!("WGC MinUpdateInterval 요청 {ms} ms");
+    initial.map_err(|_| "속성을 읽을 수 없어 설정을 시도하지 않습니다.")?;
+    let ticks = i64::from(ms) * 10_000;
+    let result = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: ticks });
+    match &result {
+        Ok(()) => println!("WGC MinUpdateInterval 설정 API 성공"),
+        Err(e) => println!(
+            "WGC MinUpdateInterval 설정 실패 HRESULT {:#010X}",
+            e.code().0
+        ),
+    }
+    let actual = read_interval(session, "설정 후");
+    result?;
+    if actual? != ticks {
+        return Err("요청과 재조회 값이 달라 실험을 중단합니다.".into());
+    }
+    Ok(())
+}
+
 struct Source {
     monitor: HMONITOR,
     native: ID3D11Device,
@@ -219,6 +260,10 @@ impl Source {
         }
 
         let result = (|| -> Result<()> {
+            let report_interval = options.profile || options.min_update_ms.is_some();
+            if report_interval {
+                configure_interval(&session, options.min_update_ms)?;
+            }
             let wake = ready.clone();
             let begin = Arc::new(std::sync::OnceLock::<Instant>::new());
             let clock = begin.clone();
@@ -248,6 +293,14 @@ impl Source {
             session
                 .StartCapture()
                 .map_err(|err| format!("캡처 시작 실패. 권한과 그래픽 장치를 확인하세요. {err}"))?;
+            if report_interval {
+                let active = read_interval(&session, "시작 후");
+                if let Some(ms) = options.min_update_ms
+                    && active? != i64::from(ms) * 10_000
+                {
+                    return Err("시작 후 설정이 달라 실험을 중단합니다.".into());
+                }
+            }
             let start = *begin.get_or_init(|| Instant::now() + options.warmup);
             println!(
                 "준비 {}초 | 측정 {}초 | 상세 계측 {}",

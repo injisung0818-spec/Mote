@@ -9,6 +9,7 @@ pub enum Format {
 }
 
 pub struct Options {
+    pub min_update_ms: Option<u32>,
     pub nvidia: bool,
     pub warmup: Duration,
     pub profile: bool,
@@ -31,7 +32,7 @@ pub struct Settings {
     pub output: Option<PathBuf>,
 }
 
-pub const USAGE: &str = "사용법: mote-capture --primary <초(1~600 또는 1800)> [--warmup 초] [--profile] [--nvidia] [--encode [--legacy|--tolerant] [--direct-view] [--input auto|bgra|nv12] [--codec h264] [--size 1920x1080|2560x1440] [--fps 30|60] [--bitrate kbps] [--gop 프레임] [--preset p1|p2|p3|p4] [--tuning ll|ull] [--output 파일.h264]]";
+pub const USAGE: &str = "사용법: mote-capture --primary <초(1~600 또는 1800)> [--warmup 초] [--profile] [--nvidia] [--min-update-ms 0|8|16] [--encode [--legacy|--tolerant] [--direct-view] [--input auto|bgra|nv12] [--codec h264] [--size 1920x1080|2560x1440] [--fps 30|60] [--bitrate kbps] [--gop 프레임] [--preset p1|p2|p3|p4] [--tuning ll|ull] [--output 파일.h264]]";
 
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static str> {
     if args.next().as_deref() != Some("--primary") {
@@ -45,6 +46,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
     let limit = Duration::from_secs(seconds);
     let mut warmup = Duration::ZERO;
     let mut profile = false;
+    let mut min_update_ms = None;
     let mut nvidia = false;
     let mut seen = HashSet::new();
     loop {
@@ -53,6 +55,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
                 limit,
                 warmup,
                 profile,
+                min_update_ms,
                 nvidia,
                 encode: None,
             });
@@ -61,6 +64,14 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
             return Err("중복 옵션입니다.");
         }
         match key.as_str() {
+            "--min-update-ms" => {
+                min_update_ms = Some(match args.next().as_deref() {
+                    Some("0") => 0,
+                    Some("8") => 8,
+                    Some("16") => 16,
+                    _ => return Err("WGC 최소 간격은 0, 8, 16 ms만 실험합니다."),
+                });
+            }
             "--nvidia" => nvidia = true,
             "--profile" => profile = true,
             "--warmup" => {
@@ -158,7 +169,31 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
         limit,
         warmup,
         profile,
+        min_update_ms,
         nvidia,
         encode: Some(config),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_interval_is_explicit_and_independent_of_encoder() {
+        let read =
+            |args: &str| parse(args.split_whitespace().map(String::from)).map(|o| o.min_update_ms);
+        assert_eq!(read("--primary 31 --profile"), Ok(None));
+        for ms in [0, 8, 16] {
+            for suffix in ["", " --encode --fps 60"] {
+                assert_eq!(
+                    read(&format!("--primary 31 --min-update-ms {ms}{suffix}")),
+                    Ok(Some(ms))
+                );
+            }
+        }
+        for bad in ["", "-1", "1", "17", "8 --min-update-ms 0"] {
+            assert!(read(&format!("--primary 31 --min-update-ms {bad}")).is_err());
+        }
+    }
 }
