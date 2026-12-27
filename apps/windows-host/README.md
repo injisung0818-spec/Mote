@@ -65,7 +65,7 @@ $LASTEXITCODE
 - --nvidia는 --encode 앞의 공통 옵션입니다. WGC 단독에서도 인코딩과 동일한 장치 선택 방식을 씁니다.
 - --tolerant는 --encode 뒤에 지정하는 실험용 45% 허용 모드입니다. --legacy와 함께 쓸 수 없습니다.
   --profile 사용 시 같은 PTS에서 세 방식이 선택한 수를 출력합니다. 실제 제출은 한 방식만 수행합니다.
-- [실기 절차](../../docs/testing/host-performance.md)에 따라 Probe를 먼저 실행합니다. 지원되지 않는 GPU 표본은 미측정으로 남깁니다.
+- [실기 절차](../../docs/testing/host-performance.md)에 따라 Refresh로 WGC 단독과 QHD 인코딩을 비교합니다. `--wgc-trace`는 종료 후 프레임별 시각을 출력하며 `--min-update-ms 0|8|16`을 지정한 경우에만 세션 간격을 변경합니다. 지원되지 않는 GPU 표본은 미측정으로 남깁니다.
 
 ## 문제 해결
 

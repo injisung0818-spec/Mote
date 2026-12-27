@@ -1,9 +1,94 @@
 # WGC 및 NVENC 성능 검증
 
 [Issue #9](https://github.com/injisung0818-spec/Mote/issues/9)는 #7 성능 목표와 #12 Windows 회귀를 함께 추적합니다.
-[이전 결과](README.md)를 보존합니다. Quick 결과를 반영했습니다. 다음 단계는 Probe 단기 시험입니다.
+[이전 결과](README.md)를 보존합니다. Quick, Probe, Counters 결과를 반영했습니다. 다음 단계는 Refresh 단기 시험입니다.
 
-## RTX 3050 Quick 실측과 다음 시험
+## RTX 3050 공급률 재현과 주사율 시험
+
+### 기존 바이너리 실측
+
+[14f866d](https://github.com/injisung0818-spec/Mote/commit/14f866d9f26ea5b9d9d01ecb46fd5ca34db24325) 기준으로 전달받은 Probe ZIP과 Counters ZIP을 분석했습니다.
+두 시험 모두 RTX 3050, 드라이버 32.0.15.9186, Windows 빌드 26100, QHD 144 Hz, Pattern, 준비 5초와 측정 31초입니다.
+인코딩은 H.264 Bgra8 P3 UltraLowLatency, 목표 60 FPS, QHD 12000 kbps 또는 FHD 8000 kbps입니다. 아래 시간 단위는 ms입니다.
+
+| Probe, 카운터 끔 | WGC 장수 / FPS | PTS 최대 | 출력 장수 / FPS | 제한 제외 | 입력 준비~출력 평균 / p99 / 최대 |
+| --- | --- | ---: | --- | ---: | --- |
+| WGC 최초 | 1489 / 48.01 | 48.6138 | — | — | — |
+| NVIDIA 지정 | 1490 / 48.04 | 27.7788 | — | — | — |
+| QHD 기본 | 1492 / 48.11 | 27.7794 | 1492 / 48.11 | 0 | 8.1851 / 9.0310 / 9.3526 |
+| QHD 완화 | 1490 / 48.04 | 55.5591 | 1490 / 48.04 | 0 | 8.1061 / 9.0860 / 9.3851 |
+| FHD 기본 | 1491 / 48.09 | 34.7234 | 1490 / 48.05 | 1 | 5.7958 / 7.2640 / 10.6760 |
+| WGC 재실행 | 1490 / 48.05 | 48.6125 | — | — | — |
+
+Probe의 Chrome 갱신률은 미측정입니다. 자동 선택과 명시 선택 모두 RTX 3050이었습니다.
+도착·획득·고유 PTS가 각각 8942장이고 모든 시험의 PTS p50/p95가 20.83입니다.
+이전 QPC 나이 통계는 65장만 포함해 전체 지연을 대표하지 못합니다. 당시 음수와 조회 실패의 구분은 불가능합니다.
+
+| Counters QHD | Chrome rAF FPS | WGC = 출력 FPS | PTS 평균 | 처리 평균 / p99 / 최대 | 대기·Lock 평균 | 실제 kbps |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| 끔 1 | 143.9976 | 48.00 | 20.8336 | 4.8204 / 5.5310 / 6.8280 | 4.5471 | 4487.27 |
+| 켬 1 | 143.9979 | 48.00 | 20.8337 | 4.7640 / 5.5800 / 6.0019 | 4.4760 | 4496.36 |
+| 켬 2 | 143.9980 | 47.99 | 20.8337 | 4.7887 / 5.5280 / 6.7048 | 4.5168 | 4482.76 |
+| 끔 2 | 143.9982 | 48.00 | 20.8337 | 4.6941 / 5.4630 / 6.5525 | 4.4082 | 4492.25 |
+
+로컬 Counters 보조 스크립트는 같은 인자로 실행하며 프로세스·GPU 표본 수집만 변경했습니다.
+실행 직전 시각 +5~36초에 온전히 들어오는 Chrome 표본 각 30개로 Frames 합계 × 1000 / IntervalMs 합계를 계산했습니다.
+모두 Visible과 Focused가 1이었고 최대 콜백 간격은 7.3입니다. 프로세스 초기화 때문에 정렬에는 오차가 있습니다.
+켬 1/2에서 5~36초 사이 각 23표본의 평균 Video Encode는 16.52/16.70%, Working Set은 71.86/71.87 MiB입니다.
+각 1488장씩 총 5952장을 처리했고 제한 제외 0장, PTS 간격 5948개 모두 16.67 초과, 최대 20.8367입니다.
+두 ZIP의 10회 모두 종료 코드 0, 알림 큐 최대 1/2, 포화·알림 누락·중복·역행·인코딩 오류 0건입니다. WGC 내부 손실은 알 수 없습니다.
+
+카운터를 바꿔도 Quick의 약 59.5 FPS 공급은 재현되지 않았습니다. Counters 평균 처리 4.7668은 48 FPS와 실제 평균 4489.66 kbps 조건에 한정합니다.
+Probe QHD 기본의 9605.55 kbps와 차이가 크며 장면·전력·클럭을 통제한 개선 비교가 아닙니다. 지속 60 FPS 및 해당 부하에서의 평균 5 ms 목표는 미검증입니다.
+
+### 새 Refresh 시험
+
+최신 Windows Artifact를 별도 폴더에 풀고 주 모니터에서 host-pattern.html을 Chrome으로 엽니다.
+Windows 고급 디스플레이에서 QHD를 유지한 채 **120 → 144 → 60 Hz** 순으로 지원하는 주사율마다 아래 명령을 한 번 실행합니다.
+전원·VRR·화면 배율·배경 부하를 고정하고 display.csv와 주 모니터의 실제 설정을 대조합니다. 시험 뒤 원래 설정으로 복원합니다.
+
+```powershell
+.\host-benchmark.ps1 -Suite Refresh -Scene Pattern -NoCounters
+```
+
+8초 안에 Chrome F11로 돌아갑니다. NVIDIA 지정 WGC 단독과 QHD 기본 인코딩을 각각 5초 준비 후 31초씩 실행합니다.
+종료 직후 같은 탭에서 S를 눌러 받은 mote-refresh.csv를 해당 results-Pattern-Refresh 폴더에 넣습니다. 폴더별 Hz를 표시하고 묶어서 보관합니다.
+로그·CSV에 영상 픽셀은 없지만 시각과 장치 정보가 있으므로 공개 업로드 전 검토합니다. 포커스 이탈이나 CSV 공백이 있는 구간은 재시험합니다.
+
+| Hz | 매 3주기 가설 FPS | 16.67 ms 근사 문턱 후 첫 갱신 가설 FPS | 현재 판단 |
+| ---: | ---: | ---: | --- |
+| 144 | 48 | 48 | 기존 실측은 두 가설에 모두 부합 |
+| 120 | 40 | 60 | 미측정 |
+| 60 | 20 | 60 | 미측정 |
+
+두 번째 열과 세 번째 열은 이상적 예측입니다. 실제 주기와 경계 오차를 고려해 WGC 고유 PTS와 콜백 간격 분포를 비교합니다.
+120 Hz에서 공급 60이면 두 번째 가설, 40이면 첫 번째 가설에 더 가깝습니다. 48이 유지되면 두 모델을 재검토합니다.
+고주사율에서 WGC가 60을 넘으면 입력과 FPS 제한 후 출력을 구분합니다. 안정적인 60 FPS 출력은 별도 장시간 시험 대상입니다.
+
+144 Hz 기본 로그에서 초기·시작 후 속성 조회가 성공한 경우에만 같은 환경에서 아래 명령을 각각 독립적으로 실행합니다.
+각 명령 뒤 CSV를 따로 저장합니다. API 거부나 재조회 불일치 시 해당 실행은 중단되며 .err, .log와 .exit.txt를 보존합니다.
+실험값을 기본값으로 대체하지 않습니다. 0의 의미나 최소 허용값은 가정하지 않습니다.
+
+```powershell
+.\host-benchmark.ps1 -Suite Refresh -NoCounters -Interval 0
+.\host-benchmark.ps1 -Suite Refresh -NoCounters -Interval 8
+.\host-benchmark.ps1 -Suite Refresh -NoCounters -Interval 16
+```
+
+### 계측 해석
+
+- windows 0.62.2의 [MinUpdateInterval](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.minupdateinterval?view=winrt-28000)은 IGraphicsCaptureSession5를 런타임에 질의합니다.
+  기본 시험은 setter를 호출하지 않습니다. 설정 실험은 1 ms당 10000틱으로 변환하고 초기값·요청·설정 성공 또는 HRESULT·설정 직후 및 시작 후 값을 확인합니다. 실제 공급 간격은 PTS로 별도 검증합니다.
+- 기본 단독 캡처는 D3D11 하드웨어 장치, 명시 선택과 인코딩은 NVIDIA 장치를 만듭니다. IDXGIDevice의 어댑터 이름과 선택 방식을 로그에서 확인합니다.
+  CreateFreeThreaded 풀의 FrameArrived 콜백이 제한된 FIFO에 알림을 넣습니다. 소비 스레드는 TryGetNextFrame 직후 QPC를 읽고 같은 프레임의 ContentSize, [SystemRelativeTime](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime?view=winrt-28000), Surface의 ID3D11Texture2D를 조회합니다.
+- --wgc-trace는 --profile을 포함합니다. 로그의 WGC_TRACE 행은 획득 순번, 콜백·획득 QPC 원시 틱, 합성 PTS(100 ns), 너비·높이, 텍스처 획득 및 검증 시간(ns) 순입니다. -1은 미측정입니다.
+  세션 머리말의 어댑터와 속성, 요약의 QPC 주파수를 같은 로그에 연결합니다. QPC × 10000000 / 주파수에서 PTS를 빼면 부호 있는 차이입니다. 음수는 지연 분포에서 제외하고 변환 실패와 따로 셉니다.
+  알림은 프레임 ID를 제공하지 않으므로 콜백 대응은 FIFO 추정입니다. 빈 풀·포화·재생성 시 일대일 대응을 가정하지 않습니다.
+- 콜백 및 PTS 간격의 평균·p50·p95·p99·최대는 기존 히스토그램을 사용합니다. 추적은 처음 16384건까지만 미리 확보한 공간에 담고 종료 후 출력합니다. 추적 비용은 실기 미측정입니다.
+- Chrome rAF는 콜백 빈도입니다. 호스트는 캡처 텍스처에 Present를 호출하지 않으며 원본 앱의 Present나 실제 스캔아웃 시각도 제공받지 않습니다.
+  DWM과 WGC 내부 정책을 구분하려면 같은 주사율에서 별도 네이티브 동적 화면을 대조하고 ETW 등으로 원본 Present와 합성 시점을 확인해야 합니다.
+
+## RTX 3050 Quick 실측과 당시 시험 계획
 
 [7653b60](https://github.com/injisung0818-spec/Mote/commit/7653b601e88fbe64175377f2554e992cfa150522)의 Quick / Pattern 결과 ZIP 22개 파일을 대조했습니다.
 Windows 10.0.26100.0, 드라이버 32.0.15.9186, RTX 3050, QHD 144 Hz, WGC BGRA8, NVENC API 12.1(최대 13.0),
