@@ -7,6 +7,7 @@ param(
     [ValidateRange(1,3)][int]$Repeat = 1,
     [switch]$PlanOnly,
     [switch]$NoCounters,
+    [switch]$Phase,
     [switch]$IncludeFhd,
     [switch]$NoTrace,
     [ValidateSet(60,120,144)]
@@ -15,8 +16,11 @@ param(
     [string]$Interval = 'default'
 )
 $ErrorActionPreference = 'Stop'
-if ($Suite -ne 'Refresh' -and ($ExpectedHz -or $IncludeFhd -or $NoTrace -or $PSBoundParameters.ContainsKey('Interval'))) {
-    throw 'ExpectedHz, Interval, IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
+if ($Suite -ne 'Refresh' -and ($IncludeFhd -or $NoTrace)) {
+    throw 'IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
+}
+if ($Suite -notin 'Refresh','LongQhd','LongFhd' -and ($ExpectedHz -or $Phase -or $PSBoundParameters.ContainsKey('Interval'))) {
+    throw 'ExpectedHz, Interval, Phase는 Refresh와 LongQhd, LongFhd 시험에서만 지원합니다.'
 }
 function Assert-MoteRefreshRate([object[]]$Displays, [int]$Target) {
     $active = @($Displays | Where-Object { $_.CurrentHorizontalResolution -gt 0 })
@@ -92,9 +96,12 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
     if ($Nvidia) { $flags += ' --nvidia' }
     if ($Suite -eq 'Refresh') {
         if (!$NoTrace) { $flags += ' --wgc-trace' }
-        if ($Interval -ne 'default') { $flags += " --min-update-ms $Interval" }
     }
-    if ($Options) { $flags += " --encode $Options" }
+    if ($Interval -ne 'default') { $flags += " --min-update-ms $Interval" }
+    if ($Options) {
+        $flags += " --encode $Options"
+        if ($Phase) { $flags += ' --phase' }
+    }
     Write-Host "$tag mote-capture.exe $flags"
     if ($PlanOnly) { return }
     $prefix = Join-Path $folder $tag

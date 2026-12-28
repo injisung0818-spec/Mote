@@ -36,7 +36,9 @@ fn default_resets_after_every_third_input_at_72hz() {
     assert_eq!(out.len(), 1488);
     assert_eq!(
         out,
-        pts.chunks_exact(3)
+        pts.as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|c| &c[..2])
             .copied()
             .collect::<Vec<_>>()
@@ -71,9 +73,9 @@ fn recorded_refresh() {
             .collect();
         assert_eq!(pts.len(), n);
         let candidate = replay(&format!("위상 {mode}"), Pacer::phase(), &pts);
-        assert!(candidate.len().abs_diff(1860) <= 1);
+        assert_eq!(candidate.len(), 1860);
         assert_eq!(
-            replay(&format!("기본 {mode}ms"), Pacer::default(), &pts).len(),
+            replay(&format!("기본 {mode}"), Pacer::default(), &pts).len(),
             expected
         );
     }
@@ -116,7 +118,7 @@ fn phase_keeps_the_rate_without_catching_up_after_a_gap() {
         assert!(out.windows(2).all(|w| (w[1] - w[0]) * 60 >= SECOND / 2));
     }
     let mixed = replay("위상 혼합", Pacer::phase(), &irregular());
-    assert!(mixed.len() >= 1858);
+    assert_eq!(mixed.len(), 1858);
     let delayed = replay("위상 공백", Pacer::phase(), &stalled());
     assert_eq!(delayed.len(), 1848);
     assert!(delayed.windows(2).all(|w| (w[1] - w[0]) * 60 >= SECOND / 2));

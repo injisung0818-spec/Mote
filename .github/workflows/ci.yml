@@ -66,6 +66,16 @@ jobs:
               }
             }
           }
+          foreach ($suite in 'Refresh','LongFhd','LongQhd') {
+            $phasePlan = @(& ./target/release/host-benchmark.ps1 -Suite $suite -Phase -ExpectedHz 144 -Interval 8 -PlanOnly 6>&1)
+            $duration = if ($suite -eq 'Refresh') { 31 } else { 1800 }
+            if ($suite -eq 'Refresh' -and ($phasePlan.Count -ne 2 -or $phasePlan[0] -match '--phase')) {
+              throw 'WGC 단독 시험에는 FPS 제한기를 적용할 수 없습니다.'
+            }
+            if ($phasePlan[-1] -notmatch "--primary $duration --warmup 5 .*--min-update-ms 8 --encode .*--fps 60 --phase$") {
+              throw '위상 유지 시험 인자가 올바르지 않습니다.'
+            }
+          }
           . ./target/release/host-benchmark.ps1 -Suite Refresh -ExpectedHz 120 -PlanOnly
           $screen = [pscustomobject]@{CurrentHorizontalResolution=2560; CurrentRefreshRate=119}
           Assert-MoteRefreshRate @($screen) 120
