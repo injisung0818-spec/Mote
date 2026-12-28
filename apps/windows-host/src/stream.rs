@@ -10,11 +10,20 @@ use std::{
 pub struct Pacer {
     next: u128,
     tolerant: bool,
+    phase: bool,
     previous: Option<u128>,
     legacy: Option<Slots>,
 }
 
 impl Pacer {
+    /// 목표 주기 안에서 늦은 표본을 받아도 기준 시각을 보존한다.
+    pub fn phase() -> Self {
+        Self {
+            phase: true,
+            ..Self::default()
+        }
+    }
+
     pub fn tolerant() -> Self {
         Self {
             tolerant: true,
@@ -35,7 +44,7 @@ impl Pacer {
         }
         const PERIOD: u128 = 10_000_000;
         let time = u128::from(pts) * u128::from(fps);
-        // 조기 도착 허용과 지연 후 기준선 재설정에 같은 폭을 적용한다. 과거 슬롯은 보충하지 않는다.
+        // 기본·완화는 기존과 같이 조기 허용과 기준선 재설정에 같은 폭을 적용한다.
         let tolerance = if self.tolerant {
             PERIOD * 45 / 100
         } else {
@@ -55,7 +64,18 @@ impl Pacer {
         if time + early < self.next {
             return false;
         }
-        self.next = if self.next == 0 || time > self.next + tolerance {
+        let reset = if self.phase {
+            // 이전 제출과 반 주기 이상 떨어진 입력만 허용한다. 거절한 PTS는 기준을 옮기지 않는다.
+            if self.previous.is_some_and(|last| time < last + PERIOD / 2) {
+                return false;
+            }
+            self.previous = Some(time);
+            // 다음 슬롯의 조기 허용 구간까지 늦어진 경우에만 과거 슬롯을 버린다.
+            time + tolerance >= self.next + PERIOD
+        } else {
+            time > self.next + tolerance
+        };
+        self.next = if self.next == 0 || reset {
             time
         } else {
             self.next

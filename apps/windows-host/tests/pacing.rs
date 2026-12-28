@@ -70,6 +70,8 @@ fn recorded_refresh() {
             .map(|l| l.split(',').nth(4).unwrap().parse().unwrap())
             .collect();
         assert_eq!(pts.len(), n);
+        let candidate = replay(&format!("위상 {mode}"), Pacer::phase(), &pts);
+        assert!(candidate.len().abs_diff(1860) <= 1);
         assert_eq!(
             replay(&format!("기본 {mode}ms"), Pacer::default(), &pts).len(),
             expected
@@ -104,4 +106,67 @@ fn default_jitter_stall_and_stale_baselines() {
         .flat_map(|&t| [t, t, t.saturating_sub(1)])
         .collect();
     assert_eq!(replay("중복·역행", Pacer::default(), &dirty), input);
+}
+
+#[test]
+fn phase_keeps_the_rate_without_catching_up_after_a_gap() {
+    for hz in [144, 120, 72, 60, 48] {
+        let out = replay(&format!("위상 {hz}"), Pacer::phase(), &regular(hz));
+        assert_eq!(out.len() as u64, 31 * hz.min(60));
+        assert!(out.windows(2).all(|w| (w[1] - w[0]) * 60 >= SECOND / 2));
+    }
+    let mixed = replay("위상 혼합", Pacer::phase(), &irregular());
+    assert!(mixed.len() >= 1858);
+    let delayed = replay("위상 공백", Pacer::phase(), &stalled());
+    assert_eq!(delayed.len(), 1848);
+    assert!(delayed.windows(2).all(|w| (w[1] - w[0]) * 60 >= SECOND / 2));
+    let input = regular(60);
+    let dirty: Vec<_> = input
+        .iter()
+        .flat_map(|&t| [t, t, t.saturating_sub(1)])
+        .collect();
+    assert_eq!(replay("위상 중복·역행", Pacer::phase(), &dirty), input);
+}
+
+#[test]
+fn phase_is_opt_in_and_mutually_exclusive() {
+    let settings = |s: &str| {
+        mote_capture::options::parse(
+            format!("--primary 31 --encode {s}")
+                .split_whitespace()
+                .map(String::from),
+        )
+        .map(|o| o.encode.unwrap().phase)
+    };
+    assert_eq!(settings(""), Ok(false));
+    assert_eq!(settings("--phase"), Ok(true));
+    for flags in ["--phase --legacy", "--tolerant --phase", "--phase --phase"] {
+        assert!(settings(flags).is_err());
+    }
+}
+
+#[test]
+fn phase_bounds_spacing_and_long_run_drift() {
+    for fps in [30_u32, 60] {
+        let mut gate = Pacer::phase();
+        let mut last = None;
+        let mut count = 0;
+        for i in 0..(72 * 1800) {
+            let t = i * SECOND / 72;
+            if gate.accept(t, fps) {
+                if let Some(prev) = last {
+                    assert!((t - prev) * u64::from(fps) >= SECOND / 2);
+                }
+                last = Some(t);
+                count += 1;
+            }
+        }
+        assert_eq!(count, fps * 1800);
+    }
+    let mut gate = Pacer::phase();
+    assert!(gate.accept(0, 60));
+    assert!(gate.accept(280_000, 60));
+    // 다음 슬롯 허용 구간이더라도 직전 선택 후 반 주기가 지나지 않았다.
+    assert!(!gate.accept(300_000, 60));
+    assert!(gate.accept(370_000, 60));
 }

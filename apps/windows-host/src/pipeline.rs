@@ -98,6 +98,8 @@ impl Pipeline {
             "FPS 제한 {} | 직접 영상 입력 뷰 요청 {}",
             if settings.legacy {
                 "기존"
+            } else if settings.phase {
+                "위상 유지 25%"
             } else if settings.tolerant {
                 "완화 45%"
             } else {
@@ -114,6 +116,8 @@ impl Pipeline {
             comparison: Comparison::default(),
             pacer: if settings.legacy {
                 Pacer::legacy()
+            } else if settings.phase {
+                Pacer::phase()
             } else if settings.tolerant {
                 Pacer::tolerant()
             } else {

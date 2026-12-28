@@ -20,6 +20,7 @@ pub struct Options {
 
 #[derive(Debug)]
 pub struct Settings {
+    pub phase: bool,
     pub tolerant: bool,
     pub legacy: bool,
     pub direct_view: bool,
@@ -33,7 +34,7 @@ pub struct Settings {
     pub output: Option<PathBuf>,
 }
 
-pub const USAGE: &str = "사용법: mote-capture --primary <초(1~600 또는 1800)> [--warmup 초] [--profile] [--wgc-trace] [--nvidia] [--min-update-ms 0|8|16] [--encode [--legacy|--tolerant] [--direct-view] [--input auto|bgra|nv12] [--codec h264] [--size 1920x1080|2560x1440] [--fps 30|60] [--bitrate kbps] [--gop 프레임] [--preset p1|p2|p3|p4] [--tuning ll|ull] [--output 파일.h264]]";
+pub const USAGE: &str = "사용법: mote-capture --primary <초(1~600 또는 1800)> [--warmup 초] [--profile] [--wgc-trace] [--nvidia] [--min-update-ms 0|8|16] [--encode [--legacy|--tolerant|--phase] [--direct-view] [--input auto|bgra|nv12] [--codec h264] [--size 1920x1080|2560x1440] [--fps 30|60] [--bitrate kbps] [--gop 프레임] [--preset p1|p2|p3|p4] [--tuning ll|ull] [--output 파일.h264]]";
 
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static str> {
     if args.next().as_deref() != Some("--primary") {
@@ -94,6 +95,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
         }
     }
     let mut config = Settings {
+        phase: false,
         tolerant: false,
         legacy: false,
         direct_view: false,
@@ -112,6 +114,10 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
             return Err("중복 옵션입니다.");
         }
         match key.as_str() {
+            "--phase" => {
+                config.phase = true;
+                continue;
+            }
             "--tolerant" => {
                 config.tolerant = true;
                 continue;
@@ -166,7 +172,12 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, &'static
             _ => return Err("지원하지 않는 옵션 또는 값입니다."),
         }
     }
-    if config.legacy && config.tolerant {
+    if [config.legacy, config.tolerant, config.phase]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+        > 1
+    {
         return Err("FPS 제한기는 하나만 지정하세요.");
     }
     if config.gop == 0 {
