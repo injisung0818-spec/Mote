@@ -1,7 +1,7 @@
 # WGC 및 NVENC 성능 검증
 
 [Issue #9](https://github.com/injisung0818-spec/Mote/issues/9)는 #7 성능 목표와 #12 Windows 회귀를 함께 추적합니다.
-[이전 결과](README.md)를 보존합니다. Quick, Probe, Counters와 Refresh 기본 세션 결과를 반영했습니다. 다음 단계는 144 Hz에서 위상 유지 제한기의 실기 비교입니다.
+[이전 결과](README.md)를 보존합니다. Quick, Probe, Counters와 Refresh 기본 세션 결과를 반영했습니다. [144 Hz Phase 실측과 NVENC 지연 비교 절차](nvenc-latency.md)를 별도로 기록했습니다.
 
 ## 120 Hz 기본값과 144 Hz 8·0 ms 실측
 
@@ -67,7 +67,7 @@ RTX 3050, Windows 빌드 26100, 드라이버 32.0.15.9186, QHD SDR, Chrome Patte
 로컬 한 폴더에 모은 뒤 MOTE_REFRESH_LOGS 환경 변수에 경로를 지정하면 같은 명령 끝에 `--include-ignored`를 붙여 재생할 수 있습니다.
 72 Hz 합성 PTS 1800초에서 30·60 FPS 선택 수는 54000·108000장입니다. 이는 알고리즘 검사이며 장치 안정성 시험은 남아 있습니다.
 
-### 다음 실기 비교
+### Phase 실측 재현
 
 144 Hz에서 아래 각 실행 후 Chrome S로 CSV를 해당 결과 폴더에 넣습니다. 첫 두 실행은 8 ms 제한기만 바꿉니다. 0 ms는 기존 기본 제한기로 대조합니다.
 로그 첫머리의 정책과 실제 제출·완료 장수를 확인합니다. 기존 세 정책의 참고용 선별 요약에는 위상 유지가 포함되지 않습니다.

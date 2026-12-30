@@ -7,7 +7,9 @@
 ## FPS 제한기 비교
 
 144 Hz에서 8 ms로 수집한 PTS를 재생하면 기본 제한기가 1490장, 위상 유지 후보가 1860장을 선택합니다.
-실제 후보의 인코딩 처리량은 검증 전입니다. `--encode --phase` 또는 벤치마크의 `-Phase`로 선택합니다.
+[RTX 3050 실기 비교](../../docs/testing/nvenc-latency.md)에서는 8 ms Phase로 QHD 59.91 FPS, FHD 59.96 FPS를 기록했습니다.
+기본 실행 파일은 mote-capture.exe입니다. Candidate의 `-DriverTiming`은 별도 mote-driver-timing.exe로 NVENC 호출별 비용을 측정합니다.
+Phase는 `--encode --phase` 또는 벤치마크의 `-Phase`로 선택합니다.
 기본 설정은 유지됩니다. [실측과 재현 절차](../../docs/testing/host-performance.md)를 참고하세요.
 
 ## 실행
