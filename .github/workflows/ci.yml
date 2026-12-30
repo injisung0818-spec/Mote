@@ -45,6 +45,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          cargo build --locked --release -p mote-capture --features driver-timing
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/mote-capture.exe target/release/mote-driver-timing.exe
           cargo build --locked --release -p mote-capture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Recurse apps/windows-host/third-party target/release/third-party
@@ -76,6 +79,28 @@ jobs:
               throw '위상 유지 시험 인자가 올바르지 않습니다.'
             }
           }
+          foreach ($interval in '8','0') {
+            foreach ($suite in 'TuneQhd','TuneFhd') {
+              $plan = @(& ./target/release/host-benchmark.ps1 -Suite $suite -Interval $interval -ExpectedHz 144 -Phase -NoCounters -PlanOnly 6>&1)
+              $cases = 'bgra-p3','bgra-p2','bgra-p1','nv12-p1','nv12-p2','nv12-p3'
+              $dims = if ($suite -eq 'TuneQhd') { '2560x1440' } else { '1920x1080' }
+              if ($plan.Count -ne 6) { throw '프리셋 비교 누락' }
+              for ($i=0; $i -lt 6; $i++) {
+                $fmt,$level = $cases[$i].Split('-')
+                if ($plan[$i] -notmatch "mote-capture.exe .*--min-update-ms $interval --encode --size $dims .*--fps 60 --input $fmt --preset $level --phase$") {
+                  throw "입력 포맷 및 프리셋 비교 조건 불일치 $i"
+                }
+              }
+            }
+          }
+          $probe = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Phase -Interval 8 -DriverTiming -NoCounters -PlanOnly 6>&1)
+          if ($probe[0] -notmatch 'mote-driver-timing.exe --primary 31 .*--min-update-ms 8 .*--input bgra --preset p3 --phase$') { throw '드라이버 계측 오류' }
+          $quality = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Size Fhd -Fps 30 -Preset p2 -InputFormat nv12 -SaveVideo -DirectView -PlanOnly 6>&1)
+          if ($quality[0] -notmatch 'mote-capture.exe .*1920x1080 .*--fps 30 --input nv12 --preset p2 --direct-view --output quality-1.h264') { throw '화질 비교 오류' }
+          foreach ($seconds in 600,1800) {
+            $long = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Duration $seconds -Repeat 2 -PlanOnly 6>&1)
+            if ($long.Count -ne 2 -or $long[1] -notmatch "--primary $seconds --warmup 5" -or $long[1] -match '--output|--phase|--min-update-ms') { throw '반복 시험 오류' }
+          }
           . ./target/release/host-benchmark.ps1 -Suite Refresh -ExpectedHz 120 -PlanOnly
           $screen = [pscustomobject]@{CurrentHorizontalResolution=2560; CurrentRefreshRate=119}
           Assert-MoteRefreshRate @($screen) 120
@@ -92,6 +117,7 @@ jobs:
           name: mote-capture-windows-x64
           path: |
             target/release/mote-capture.exe
+            target/release/mote-driver-timing.exe
             target/release/host-benchmark.ps1
             target/release/host-pattern.html
             target/release/third-party/

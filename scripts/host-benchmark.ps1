@@ -1,11 +1,19 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','Refresh','TuneQhd','TuneFhd')]
+    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','Refresh','Candidate','TuneQhd','TuneFhd')]
     [string]$Suite = 'Quick',
     [ValidateSet('Static','Pattern','Development','Motion')]
     [string]$Scene = 'Pattern',
     [ValidateRange(1,3)][int]$Repeat = 1,
     [switch]$PlanOnly,
+    [ValidateSet('Qhd','Fhd')][string]$Size = 'Qhd',
+    [ValidateSet('p1','p2','p3')][string]$Preset = 'p3',
+    [ValidateSet('bgra','nv12')][string]$InputFormat = 'bgra',
+    [ValidateSet(30,60)][int]$Fps = 60,
+    [ValidateSet(31,600,1800)][int]$Duration = 31,
+    [switch]$DirectView,
+    [switch]$SaveVideo,
+    [switch]$DriverTiming,
     [switch]$NoCounters,
     [switch]$Phase,
     [switch]$IncludeFhd,
@@ -19,8 +27,14 @@ $ErrorActionPreference = 'Stop'
 if ($Suite -ne 'Refresh' -and ($IncludeFhd -or $NoTrace)) {
     throw 'IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
 }
-if ($Suite -notin 'Refresh','LongQhd','LongFhd' -and ($ExpectedHz -or $Phase -or $PSBoundParameters.ContainsKey('Interval'))) {
-    throw 'ExpectedHz, Interval, Phase는 Refresh와 LongQhd, LongFhd 시험에서만 지원합니다.'
+if ($Suite -ne 'Candidate') {
+    foreach ($key in 'Size','Preset','InputFormat','Fps','Duration','DirectView','SaveVideo','DriverTiming') {
+        if ($PSBoundParameters.ContainsKey($key)) { throw "$key 옵션은 Candidate에서만 지원합니다." }
+    }
+}
+if ($SaveVideo -and $Duration -ne 31) { throw '파일 저장은 31초 비교 시험에서만 지원합니다.' }
+if ($Suite -notin 'Refresh','LongQhd','LongFhd','Candidate','TuneQhd','TuneFhd' -and ($ExpectedHz -or $Phase -or $PSBoundParameters.ContainsKey('Interval'))) {
+    throw 'ExpectedHz, Interval, Phase는 Refresh, Candidate, TuneQhd, TuneFhd, LongQhd, LongFhd 시험에서만 지원합니다.'
 }
 function Assert-MoteRefreshRate([object[]]$Displays, [int]$Target) {
     $active = @($Displays | Where-Object { $_.CurrentHorizontalResolution -gt 0 })
@@ -35,12 +49,16 @@ function Assert-MoteRefreshRate([object[]]$Displays, [int]$Target) {
     Write-Host "주사율 확인. 요청 ${Target} Hz, Windows 보고 ${rate} Hz"
 }
 
-$exe = Join-Path $PSScriptRoot 'mote-capture.exe'
+$binary = if ($DriverTiming) { 'mote-driver-timing.exe' } else { 'mote-capture.exe' }
+$exe = Join-Path $PSScriptRoot $binary
 $folder = Join-Path $PSScriptRoot ("results-{0}-{1}-{2}" -f $Scene,$Suite,(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (!$PlanOnly) {
-    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'mote-capture.exe 파일이 필요합니다.' }
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "$binary 파일이 필요합니다." }
     New-Item -ItemType Directory -Path $folder | Out-Null
     Write-Host "결과 폴더 $folder"
+    $binary | Set-Content (Join-Path $folder 'binary.txt')
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash | Set-Content (Join-Path $folder 'sha256.txt')
+    "NoCounters=$NoCounters" | Set-Content (Join-Path $folder 'counters.txt')
     $displays = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
         Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate)
     $displays | Export-Csv (Join-Path $folder 'display.csv') -Encoding UTF8 -NoTypeInformation
@@ -48,7 +66,7 @@ if (!$PlanOnly) {
         $ExpectedHz | Set-Content (Join-Path $folder 'expected-hz.txt')
         Assert-MoteRefreshRate $displays $ExpectedHz
     }
-    if ($Suite -eq 'Refresh') {
+    if ($Suite -in 'Refresh','Candidate','TuneQhd','TuneFhd') {
         Write-Host '8초 안에 주 모니터의 Chrome 패턴으로 복귀하고 F11 전체 화면을 유지하세요.'
         Start-Sleep -Seconds 8
     }
@@ -102,7 +120,7 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
         $flags += " --encode $Options"
         if ($Phase) { $flags += ' --phase' }
     }
-    Write-Host "$tag mote-capture.exe $flags"
+    Write-Host "$tag $binary $flags"
     if ($PlanOnly) { return }
     $prefix = Join-Path $folder $tag
     $flags | Set-Content "$prefix.args.txt"
@@ -145,11 +163,20 @@ for ($trial=1; $trial -le $Repeat; $trial++) {
             Invoke-MoteCase 'f60-default' "$fhd --fps 60"
             Invoke-MoteCase 'wgc-after' ''
         }
+        'Candidate' {
+            $dimensions = if ($Size -eq 'Qhd') { $qhd } else { $fhd }
+            $opts = "$dimensions --fps $Fps --input $InputFormat --preset $Preset"
+            if ($DirectView) { $opts += ' --direct-view' }
+            if ($SaveVideo) { $opts += " --output quality-$trial.h264" }
+            Invoke-MoteCase "$Size-$InputFormat-$Preset" $opts $Duration
+        }
         { $_ -in 'TuneQhd','TuneFhd' } {
-            $size = if ($Suite -eq 'TuneQhd') { $qhd } else { $fhd }
+            $dimensions = if ($Suite -eq 'TuneQhd') { $qhd } else { $fhd }
+            # 포맷 전환 전후는 같은 프리셋을 사용한다.
             foreach ($format in 'bgra','nv12') {
-                foreach ($preset in 'p3','p2','p1') {
-                    Invoke-MoteCase "$format-$preset" "$size --fps 60 --input $format --preset $preset"
+                $order = if ($format -eq 'bgra') { 'p3','p2','p1' } else { 'p1','p2','p3' }
+                foreach ($level in $order) {
+                    Invoke-MoteCase "$format-$level" "$dimensions --fps 60 --input $format --preset $level"
                 }
             }
         }
@@ -182,6 +209,6 @@ for ($trial=1; $trial -le $Repeat; $trial++) {
         }
     }
 }
-if ($Suite -eq 'Refresh' -and !$PlanOnly) {
+if ($Suite -in 'Refresh','Candidate','TuneQhd','TuneFhd' -and !$PlanOnly) {
     Write-Host 'Chrome에서 S를 눌러 저장한 mote-refresh.csv를 이번 결과 폴더에 넣으세요.'
 }
