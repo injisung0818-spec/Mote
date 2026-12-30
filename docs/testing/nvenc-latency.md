@@ -117,3 +117,72 @@ $c.Size = 'Fhd'
 선정 조건으로 각 해상도에서 `.\host-benchmark.ps1 @c -Duration 600 -Repeat 2`와 필요 시 `.\host-benchmark.ps1 @c -Duration 1800`을 실행한다.
 D3D11 리소스 증가, 해상도 변경, 대상 종료, 직접 실행 중 Ctrl+C, 종료와 재시작을 확인한다.
 실제 저장 파일로 macOS VideoToolbox·Metal 재생과 최소화·복원을 확인한다. 기존 9회에는 카운터와 영상이 없어 이 항목들은 미검증이다.
+
+## 후속 검증 — 6200d6d 이후
+
+위 9개 실행은 변경 전 자료다. 추가 RTX 3050 로그와 신규 영상은 아직 없다.
+8 ms Phase QHD에서 측정한 9.3350 ms 최대 처리 시간은 60 FPS의 목표 간격보다 짧고 큐 포화도 없었다.
+이 표본에서 완료 대기가 긴 것은 확인했으나 동기 제출이 처리량을 제한했다는 근거는 부족하다.
+출력 지연을 한 장으로 설정하면 다음 입력을 기다리게 되어 30 FPS에서는 약 33.33 ms까지 추가될 수 있다.
+[NVENC 비동기 모드](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/nvenc-video-encoder-api-prog-guide/index.html)는 별도 출력 스레드와 버퍼별 완료 이벤트가 필요하다.
+슬롯을 더 할당하는 것과 여러 프레임을 대기시키는 것은 별개다. 현재 드라이버 호출별 실측이 없으므로 비동기 경로는 보류한다.
+
+### 수명 확인
+
+- 단일 입력 텍스처를 덮어쓰기 전에 초기 가용 슬롯 수와 현재 값을 비교한다. 제출 후 점유 1개, 출력 수신과 매핑 반환 후 0개를 요구한다. 불일치하면 추가 준비를 중단한다.
+- 정상 종료는 EOS, 남은 출력과 장수 검사, 슬롯 반환 확인, 등록 캐시 해제 순이다. 오류 시 캡처 세션과 이벤트를 정리하고 인코더를 입력보다 먼저 해제한다. 슬롯 회복만으로 드라이버 누수가 없다고 판단하지 않는다.
+- 기존 WGC 알림 큐(상한 2)와 NVENC 점유(상한 1)를 분리한다. 고유 PTS FPS, 완료 FPS, 오류·누락, 처리 시간 평균/p50/p95/p99/최대와 100 ms 초과 횟수를 기록한다. 출력 장수와 지연은 독립 판정한다.
+
+### RTX 3050 실행표
+
+앞 절의 Chrome 준비 절차를 따른다. Verify는 QHD 60/30, FHD 60/30 순으로 각각 기본과 Phase를 비교한다.
+두 번째 반복은 각 쌍의 순서를 뒤집는다. 8개씩 2회, 약 10분이다. 각 명령이 끝날 때 CSV를 보관한다.
+Static은 움직이는 패턴 대신 고정 화면을 유지한다. 정지 화면에서 입력이 없으면 해당 사실과 종료 코드를 따로 기록한다.
+
+```powershell
+.\host-benchmark.ps1 -Suite Verify -Scene Pattern -Interval 8 -ExpectedHz 144 -Repeat 2 -NoCounters
+.\host-benchmark.ps1 -Suite Verify -Scene Static -Interval 8 -ExpectedHz 144 -NoCounters
+```
+
+위 Candidate 절차로 기본 실행 파일과 DriverTiming의 차이를 비교한다. 드라이버 계측값은 참고용으로만 쓴다.
+새 빌드와 이전 빌드의 비교에서도 Trace, 카운터, 저장 여부, 실제 장면과 설정을 맞춘다.
+선정 조건이 단기 기준을 통과하면 아래 명령을 각 해상도에서 별도로 실행한다. 아래 예시는 8 ms Phase P3 BGRA8이다.
+
+```powershell
+$c = @{ Suite='Candidate'; Phase=$true; Interval='8'; ExpectedHz=144; InputFormat='bgra'; Preset='p3' }
+.\host-benchmark.ps1 @c -Size Qhd -Duration 600 -Repeat 2
+.\host-benchmark.ps1 @c -Size Fhd -Duration 600 -Repeat 2
+.\host-benchmark.ps1 @c -Size Qhd -Duration 1800
+.\host-benchmark.ps1 @c -Size Fhd -Duration 1800
+```
+
+- 카운터 CSV의 PID, UnixMs와 시작 시각을 대조한다. 준비 구간을 제외하고 5분 단위로 CPU(한 코어 기준), VideoEncode·Copy·3D, 작업 집합·private bytes·핸들·전용 메모리 추이를 비교한다. [WQL 구분자](https://learn.microsoft.com/en-us/windows/win32/wmisdk/like-operator)를 이스케이프해 비슷한 PID를 제외한다.
+- Candidate와 Verify의 device.csv는 시작 전, 프로세스 종료 직후와 5초 후 전체 어댑터의 전용 메모리 합계다. 다른 앱의 영향을 받는다. 빈 값은 미측정으로 남기고 반복 증가가 의심되면 GPUView 등으로 확인한다.
+- Chrome은 최근 900행만 저장한다. 긴 시험 중에는 10분마다 S로 저장하고 겹치는 UnixMs를 중복 집계하지 않는다.
+- 종료와 크기 변경은 아래 명령을 각각 새로 실행한다. 첫 회에는 측정 진입 후 Ctrl+C를 눌러 코드 0과 슬롯 회복을 확인한다. 두 번째에는 캡처 중 해상도를 바꿔 코드 3과 오류 설명을 확인한다. 주 모니터 교체·대상 종료도 별도 확인한다. 원래 설정 복구 후 같은 명령으로 재실행한다.
+
+```powershell
+.\mote-capture.exe --primary 60 --warmup 5 --profile --min-update-ms 8 --encode --size 2560x1440 --fps 60 --bitrate 12000 --input bgra --preset p3 --phase
+$LASTEXITCODE
+.\mote-capture.exe --primary 60 --profile
+$LASTEXITCODE
+```
+
+두 번째 명령은 캡처 단독에서 해상도 변경 후 새 크기로 재개되는지 확인한다. 강제 종료는 Ctrl+C 성공에 포함하지 않는다.
+
+### 신규 영상 회귀
+
+앞 절의 SaveVideo 결과를 Mac의 local/quality-1.h264로 옮긴다. 저장 시 준비 출력도 포함되므로 로그의 준비 출력과 완료 합계를 --frames에 넣어 잘린 파일을 확인한다.
+Mac 저장소 루트에서 실행하며 30 FPS 파일이면 60을 30으로 바꾼다.
+
+```bash
+cargo build --release --locked -p mote-client
+python3 scripts/check-host-video.py local/quality-1.h264 60
+python3 scripts/check-host-video.py local/quality-1.h264 60 --window
+```
+
+FFmpeg 전체 디코딩과 VideoToolbox AU 수를 비교한 뒤 Metal을 31초 재생한다. --window는 MTKView 창을 보이게 유지한다.
+최소화·복원, 종횡비, 색과 정밀 화질은 별도로 확인한다.
+이번 합성 TV 범위 파일은 FHD·QHD 모두 FFmpeg와 VideoToolbox에서 120장씩 일치했다.
+창 없는 Metal 4초에서 FHD 30 FPS 120장, QHD 60 FPS 240장을 제출했다. QHD 창 모드 첫 3초 시험은 GPU 완료 프레임 없이 실패했고 원인은 미확정이다.
+12초 재시험에서는 720장 제출, 오류·생략 0건이었다. 신규 NVENC 파일 회귀는 아직 수행하지 않았다.
