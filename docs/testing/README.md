@@ -207,3 +207,7 @@ Windows 실기 결과와 독립적으로 측정했습니다.
 기존 합성 패턴과 Windows 캡처·인코딩 기록은 별도 실험으로 유지합니다.
 
 [단일 창 Metal 통합 결과](integrated-metal.md)에서 창 전환, 입력과 장시간 검사를 확인합니다.
+
+## Windows 후속 성능 진단
+
+[Issue #9 실기 절차](host-performance.md)에서 동적 장면, 기존 제한기 대조, GPU 계측 및 장시간 실행을 구분합니다.

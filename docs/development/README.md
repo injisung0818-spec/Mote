@@ -227,3 +227,15 @@ python3 scripts/visibility-report.py local/visibility/V-integrated.log
 matrix는 각 31초, integrated는 1,801초이며 준비 5초를 제외합니다. 가시성 시험은 합성 영상만 쓰며
 시험용 가림 창을 만들어 포커스, Space, 전체 화면과 최소화를 변경합니다. 결과 해석은
 [통합 측정 문서](../testing/integrated-metal.md)를 따릅니다.
+
+## Windows 호스트 벤치마크
+
+Windows x64에서 `cargo build --locked --release -p mote-capture` 후 아래 두 도구를 실행 파일 옆으로 복사합니다.
+CI Artifact에는 두 도구가 들어 있습니다. 계획 확인 모드는 캡처하지 않습니다.
+
+```powershell
+Copy-Item scripts/host-benchmark.ps1,scripts/host-pattern.html target/release/
+.\target\release\host-benchmark.ps1 -Suite Quick -PlanOnly
+```
+
+[단기 진단 및 로그 해석](../testing/host-performance.md)을 먼저 읽습니다. 결과 폴더와 개인 영상은 Git에 추가하지 않습니다.

@@ -17,7 +17,7 @@ fn run(_: Options) -> Result<(), Box<dyn std::error::Error>> {
 fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "주 모니터를 최대 {}초 동안 캡처합니다. Ctrl+C로 중지합니다.",
-        options.limit.as_secs()
+        (options.limit + options.warmup).as_secs()
     );
     capture::run(options)
 }

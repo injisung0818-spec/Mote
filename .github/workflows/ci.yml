@@ -4,7 +4,7 @@ on:
     branches: [main]
   push:
     # 실기 검증 브랜치도 PR 생성 전에 검사한다.
-    branches: [main, 'feature/*-nvenc-h264', 'feature/*-gpui-spike', 'feature/*-videotoolbox-h264', 'feature/*-gpui-metal-integration']
+    branches: [main, 'feature/*-nvenc-h264', 'feature/*-gpui-spike', 'feature/*-videotoolbox-h264', 'feature/*-gpui-metal-integration', 'perf/*-wgc-nvenc-optimization']
 
 permissions:
   contents: read
@@ -45,9 +45,84 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          cargo build --locked --release -p mote-capture --features driver-timing
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/mote-capture.exe target/release/mote-driver-timing.exe
           cargo build --locked --release -p mote-capture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Recurse apps/windows-host/third-party target/release/third-party
+          Copy-Item scripts/host-benchmark.ps1,scripts/host-pattern.html target/release/
+          foreach ($suite in 'Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','TuneQhd','TuneFhd') {
+            & ./target/release/host-benchmark.ps1 -Suite $suite -PlanOnly
+          }
+          foreach ($interval in 'default','0','8','16') {
+            & ./target/release/host-benchmark.ps1 -Suite Refresh -Interval $interval -NoCounters -PlanOnly
+          }
+          foreach ($traceOff in $false,$true) {
+            $plan = @(& ./target/release/host-benchmark.ps1 -Suite Refresh -Interval 8 -IncludeFhd -NoTrace:$traceOff -NoCounters -PlanOnly 6>&1)
+            if ($plan.Count -ne 3 -or $plan[2] -notmatch 'f60-8 .*--size 1920x1080 --bitrate 8000 --fps 60') {
+              throw 'FHD 비교 시험 계획이 올바르지 않습니다.'
+            }
+            foreach ($line in $plan) {
+              if ($line -notmatch '--primary 31 --warmup 5 --profile' -or $line -notmatch '--min-update-ms 8' -or ($line -match '--wgc-trace') -eq $traceOff) {
+                throw '측정 시간, 최소 간격 또는 추적 옵션이 다릅니다.'
+              }
+            }
+          }
+          foreach ($suite in 'Refresh','LongFhd','LongQhd') {
+            $phasePlan = @(& ./target/release/host-benchmark.ps1 -Suite $suite -Phase -ExpectedHz 144 -Interval 8 -PlanOnly 6>&1)
+            $duration = if ($suite -eq 'Refresh') { 31 } else { 1800 }
+            if ($suite -eq 'Refresh' -and ($phasePlan.Count -ne 2 -or $phasePlan[0] -match '--phase')) {
+              throw 'WGC 단독 시험에는 FPS 제한기를 적용할 수 없습니다.'
+            }
+            if ($phasePlan[-1] -notmatch "--primary $duration --warmup 5 .*--min-update-ms 8 --encode .*--fps 60 --phase$") {
+              throw '위상 유지 시험 인자가 올바르지 않습니다.'
+            }
+          }
+          foreach ($interval in '8','0') {
+            foreach ($suite in 'TuneQhd','TuneFhd') {
+              $plan = @(& ./target/release/host-benchmark.ps1 -Suite $suite -Interval $interval -ExpectedHz 144 -Phase -NoCounters -PlanOnly 6>&1)
+              $cases = 'bgra-p3','bgra-p2','bgra-p1','nv12-p1','nv12-p2','nv12-p3'
+              $dims = if ($suite -eq 'TuneQhd') { '2560x1440' } else { '1920x1080' }
+              if ($plan.Count -ne 6) { throw '프리셋 비교 누락' }
+              for ($i=0; $i -lt 6; $i++) {
+                $fmt,$level = $cases[$i].Split('-')
+                if ($plan[$i] -notmatch "mote-capture.exe .*--min-update-ms $interval --encode --size $dims .*--fps 60 --input $fmt --preset $level --phase$") {
+                  throw "입력 포맷 및 프리셋 비교 조건 불일치 $i"
+                }
+              }
+            }
+          }
+          $pairs = @(& ./target/release/host-benchmark.ps1 -Suite Verify -ExpectedHz 144 -Interval 8 -Repeat 2 -NoCounters -PlanOnly 6>&1)
+          if ($pairs.Count -ne 16) { throw '기본 및 Phase 비교 누락' }
+          foreach ($i in 0,2,4,6,8,10,12,14) {
+            $baseline = if ($i -lt 8) { $i } else { $i+1 }
+            $candidate = if ($i -lt 8) { $i+1 } else { $i }
+            $rate = if ($i % 4) { 30 } else { 60 }
+            $size = if ($i % 8 -lt 4) { '2560x1440' } else { '1920x1080' }
+            $a = "$($pairs[$baseline])" -replace '^.*?mote-capture.exe ', ''
+            $b = "$($pairs[$candidate])" -replace '^.*?mote-capture.exe ', ''
+            if ($a -notmatch "^--primary 31 --warmup 5 --profile --min-update-ms 8 --encode --size $size .*--fps $rate --input bgra --preset p3$" -or $b -ne "$a --phase") {
+              throw "비교 조건이 일치하지 않습니다 $i"
+            }
+          }
+          $probe = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Phase -Interval 8 -DriverTiming -NoCounters -PlanOnly 6>&1)
+          if ($probe[0] -notmatch 'mote-driver-timing.exe --primary 31 .*--min-update-ms 8 .*--input bgra --preset p3 --phase$') { throw '드라이버 계측 오류' }
+          $quality = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Size Fhd -Fps 30 -Preset p2 -InputFormat nv12 -SaveVideo -DirectView -PlanOnly 6>&1)
+          if ($quality[0] -notmatch 'mote-capture.exe .*1920x1080 .*--fps 30 --input nv12 --preset p2 --direct-view --output quality-1.h264') { throw '화질 비교 오류' }
+          foreach ($seconds in 600,1800) {
+            $long = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Duration $seconds -Repeat 2 -PlanOnly 6>&1)
+            if ($long.Count -ne 2 -or $long[1] -notmatch "--primary $seconds --warmup 5" -or $long[1] -match '--output|--phase|--min-update-ms') { throw '반복 시험 오류' }
+          }
+          . ./target/release/host-benchmark.ps1 -Suite Refresh -ExpectedHz 120 -PlanOnly
+          $screen = [pscustomobject]@{CurrentHorizontalResolution=2560; CurrentRefreshRate=119}
+          Assert-MoteRefreshRate @($screen) 120
+          foreach ($rate in 144,60,0) {
+            $screen.CurrentRefreshRate = $rate
+            $rejected = $false
+            try { Assert-MoteRefreshRate @($screen) 120 } catch { $rejected = $true }
+            if (!$rejected) { throw "주사율 불일치 감지 실패 $rate" }
+          }
       - name: Windows 테스트 실행 파일 보관
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
@@ -55,6 +130,9 @@ jobs:
           name: mote-capture-windows-x64
           path: |
             target/release/mote-capture.exe
+            target/release/mote-driver-timing.exe
+            target/release/host-benchmark.ps1
+            target/release/host-pattern.html
             target/release/third-party/
           if-no-files-found: error
           retention-days: 14

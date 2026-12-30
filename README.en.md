@@ -9,8 +9,11 @@
 Mote aims to let you use your own Windows PC from a Mac with low interaction latency.
 This repository contains design notes, development tooling and a [local Windows capture probe](apps/windows-host/README.md).
 The probe reports primary display resolution, pixel format, FPS and frame acquisition time.
+[Windows performance diagnostics](docs/testing/host-performance.md) distinguish unique WGC timestamps from encoding stages and compare the original and revised frame limiters. In the RTX 3050 Quick run, QHD output rose from 51.99 FPS with the original limiter to 58.38 FPS with the revised default.
+FHD reached 58.13 FPS. Both resolutions exceeded 5 ms mean processing time. The optional wider tolerance is awaiting hardware tests.
+In the [144 Hz, 8 ms Phase tests](docs/testing/nvenc-latency.md) on the RTX 3050, QHD rose from 48.14 to 59.91 FPS and FHD from 48.34 to 59.96 FPS. Mean processing times over 31 seconds each were 8.0082 and 6.1764 ms respectively. Phase remains opt-in. The 5 ms target and sustained validation are outstanding.
 Tests on an NVIDIA GeForce RTX 3050 confirmed NVENC H.264 encoding, QHD file output and playback in VLC.
-With a 60 FPS target, output averaged 46.80 FPS at FHD, 48.50 FPS at QHD and 50.53 FPS when saving QHD to disk.
+In the earlier #7 tests with a 60 FPS target, output averaged 46.80 FPS at FHD, 48.50 FPS at QHD and 50.53 FPS when saving QHD to disk.
 Average input was below 60 FPS in all three runs. Mean time from GPU input preparation to output reception exceeded the 5 ms target in each run.
 [Windows hardware tests](docs/testing/README.md) confirmed QHD frame reception and Ctrl+C shutdown. There is no client or host for remote sessions yet.
 

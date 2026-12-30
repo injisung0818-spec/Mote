@@ -85,6 +85,9 @@ const NEXT: &[u8] = &[0, 0, 1, 0x41, 9];
 
 fn frame(data: &[u8], pts: u64, keyframe: bool) -> EncodedFrame<'_> {
     EncodedFrame {
+        index: pts.saturating_sub(1) as u32,
+        size: (1920, 1080),
+        ready: std::time::Instant::now(),
         data,
         pts,
         keyframe,
@@ -106,7 +109,9 @@ fn checks_headers_and_monotonic_pts() {
     }
     assert!(output.push(frame(FIRST, 1, false)).is_err());
     output.push(frame(FIRST, 1, true)).unwrap();
-    assert!(output.push(frame(NEXT, 1, false)).is_err());
+    let mut duplicate = frame(NEXT, 1, false);
+    duplicate.index = 1;
+    assert!(output.push(duplicate).is_err());
     output.push(frame(NEXT, 2, false)).unwrap();
     assert_eq!((output.frames, output.idrs), (2, 1));
     output.finish().unwrap();
@@ -122,4 +127,130 @@ fn only_writes_explicit_output_and_never_overwrites() {
     assert!(matches!(Output::open(Some(&path)),Err(e) if e.kind()==io::ErrorKind::AlreadyExists));
     assert_eq!(fs::read(&path).unwrap(), FIRST);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn boundary_jitter_and_stalls_do_not_create_catchup_frames() {
+    for fps in [30, 60] {
+        let mut pacer = Pacer::default();
+        let mut old = Pacer::legacy();
+        let mut baseline = 0;
+        for i in 0..600u64 {
+            let t = 10_000 + i * 10_000_000 / u64::from(fps) + if i % 2 == 0 { 8000 } else { 0 };
+            assert!(pacer.accept(t, fps));
+            assert!(!pacer.accept(t, fps));
+            baseline += u32::from(old.accept(t, fps));
+        }
+        assert_eq!(baseline, 300);
+        assert!(pacer.accept(500_000_000, fps));
+        assert!(!pacer.accept(500_000_010, fps));
+        assert!(!pacer.accept(1, fps));
+    }
+}
+
+#[test]
+fn explicit_benchmark_options() {
+    let o = cli("--primary 1800 --warmup 5 --profile --encode --input nv12 --direct-view --legacy")
+        .unwrap();
+    assert_eq!(o.warmup.as_secs(), 5);
+    assert!(o.profile);
+    let e = o.encode.unwrap();
+    assert!(e.direct_view && e.legacy);
+    assert_eq!(e.format, mote_capture::options::Format::Nv12);
+    for bad in [
+        "--warmup 0",
+        "--profile --profile",
+        "--encode --input x",
+        "--encode --legacy --legacy",
+    ] {
+        assert!(cli(&format!("--primary 1 {bad}")).is_err())
+    }
+}
+
+#[test]
+fn invalid_packet_is_never_written_and_finish_releases_file() {
+    let path = std::env::temp_dir().join(format!("mote-close-{}.h264", std::process::id()));
+    {
+        let mut out = Output::open(Some(&path)).unwrap();
+        out.push(frame(FIRST, 1, true)).unwrap();
+        assert!(out.push(frame(&[0, 0, 1], 2, false)).is_err());
+        assert_eq!(out.frames, 1);
+        out.finish().unwrap();
+    }
+    assert_eq!(fs::read(&path).unwrap(), FIRST);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn fractional_refresh_and_double_rate_do_not_duplicate() {
+    for fps in [30, 60] {
+        let mut pacer = Pacer::default();
+        let count = (0..6000_u64)
+            .filter(|i| pacer.accept(i * 10_010_000 / 60, fps))
+            .count();
+        assert!((count as i32 - 100 * fps as i32).abs() <= 5);
+    }
+}
+
+#[test]
+fn rejects_reordered_or_resized_au_before_consumption() {
+    let mut output = Output::default();
+    output.push(frame(FIRST, 1, true)).unwrap();
+    let mut wrong = frame(NEXT, 2, false);
+    wrong.index = 2;
+    assert!(output.push(wrong).is_err());
+    let mut resized = frame(NEXT, 2, false);
+    resized.size = (2560, 1440);
+    assert!(output.push(resized).is_err());
+    assert_eq!(output.frames, 1);
+    output.push(frame(NEXT, 2, false)).unwrap();
+}
+
+#[test]
+fn paired_pacing_replays_the_same_clock_and_excludes_warmup() {
+    use mote_capture::stream::Comparison;
+    for fps in [30, 60] {
+        let mut replay = Comparison::default();
+        for i in 0..=600u64 {
+            let pts = i * 10_000_000 / fps as u64
+                + if i % 2 == 0 {
+                    3_000_000 / fps as u64
+                } else {
+                    0
+                };
+            replay.observe(pts, fps, i > 0);
+            replay.observe(pts, fps, i > 0);
+        }
+        assert_eq!(replay.counts(), [300, 300, 600]);
+        assert_eq!((replay.gained, replay.lost), (300, 0));
+    }
+}
+#[test]
+fn tolerant_does_not_burst_after_a_gap_or_exceed_rate_budget() {
+    for fps in [30, 60] {
+        let mut limiter = Pacer::tolerant();
+        for i in 0..100 {
+            let count = (0..144)
+                .filter(|k| limiter.accept(i * 10_000_000 + k * 10_000_000 / 144, fps))
+                .count();
+            assert_eq!(count, fps as usize);
+        }
+        assert!(limiter.accept(2_000_000_000, fps));
+        assert!(!limiter.accept(2_000_000_010, fps));
+        assert!(!limiter.accept(2_000_000_000, fps));
+    }
+    assert!(cli("--primary 31 --encode --legacy --tolerant").is_err());
+    assert!(cli("--primary 31 --nvidia").unwrap().nvidia);
+}
+
+#[test]
+fn quantized_144hz_pts_with_59_5fps_supply() {
+    use mote_capture::stream::Comparison;
+    let mut replay = Comparison::default();
+    // 31초 동안 59.5 Hz 공급을 가정하고 이전 144 Hz 경계에 맞춘 합성 시각이다.
+    for i in 0..1844_u64 {
+        let refresh = i * 288 / 119;
+        replay.observe(refresh * 10_000_000 / 144, 60, true);
+    }
+    assert_eq!(replay.counts(), [1652, 1782, 1844]);
 }
