@@ -88,11 +88,25 @@ impl Extremes {
     }
 }
 
+// 같은 D3D11 입력을 다시 쓰기 전에 등록 슬롯 전체가 반환돼야 한다.
+// 단순히 빈 슬롯 하나가 있다는 사실만으로는 이전 텍스처의 반환을 보장하지 못한다.
+fn check_slots(capacity: usize, free: usize, expected_busy: usize) -> Result<()> {
+    if capacity == 0 || capacity.checked_sub(free) != Some(expected_busy) {
+        return Err(format!(
+            "NVENC 입력 수명 불일치: 전체 {capacity}, 가용 {free}, 예상 점유 {expected_busy}"
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub struct Pipeline {
     peak: Sample,
     slow_submit: Sample,
     // 먼저 인코더를 내려 매핑과 등록을 해제한 다음 입력 텍스처를 해제한다.
     encoder: Encoder,
+    capacity: usize,
+    peak_busy: usize,
     input: Input,
     output: Output,
     pacer: Pacer,
@@ -159,6 +173,8 @@ impl Pipeline {
         Ok(Self {
             peak: Sample::default(),
             slow_submit: Sample::default(),
+            capacity: encoder.free_slots(),
+            peak_busy: 0,
             encoder,
             input,
             output,
@@ -222,9 +238,7 @@ impl Pipeline {
             }
             return Ok(());
         }
-        if self.encoder.free_slots() == 0 {
-            return Err("NVENC 입력 슬롯이 없습니다.".into());
-        }
+        check_slots(self.capacity, self.encoder.free_slots(), 0)?;
         // 진단 바이너리에서만 첫 측정 제출 직전까지의 준비 구간을 버린다.
         #[cfg(feature = "driver-timing")]
         if measured && self.sent == 0 {
@@ -239,7 +253,10 @@ impl Pipeline {
             .send_texture(&input)
             .map_err(|e| format!("NVENC 제출 실패: {e}"))?;
         let sent = Instant::now();
+        let free = self.encoder.free_slots();
+        check_slots(self.capacity, free, 1)?;
         if measured {
+            self.peak_busy = self.peak_busy.max(self.capacity - free);
             self.sent += 1
         }
         // 출력 버퍼가 잠긴 동안에만 압축 AU를 빌린다. 소비자 오류도 잠금 해제 후 전파한다.
@@ -270,6 +287,7 @@ impl Pipeline {
             .map_err(|e| format!("NVENC 출력 수신 실패: {e}"))?
             .ok_or("즉시 출력이 없습니다. 지연 프레임이 필요한 설정은 지원하지 않습니다.")?;
         let returned = Instant::now();
+        check_slots(self.capacity, self.encoder.free_slots(), 0)?;
         if measured {
             self.locked += 1;
             self.submit.record(sent - submit);
@@ -345,6 +363,16 @@ impl Pipeline {
         {
             return Err("제출 프레임과 출력 프레임 수가 일치하지 않습니다.".into());
         }
+        check_slots(self.capacity, self.encoder.free_slots(), 0)?;
+        self.encoder.release_textures();
+        if self.profile {
+            println!(
+                "NVENC 슬롯 최대 점유 {} | 동기 경로 상한 1 | 종료 시 가용 {}/{} | 입력 등록 캐시 비움",
+                self.peak_busy,
+                self.encoder.free_slots(),
+                self.capacity
+            );
+        }
         self.output
             .finish()
             .map_err(|e| format!("출력 파일 마무리 실패: {e}"))?;
@@ -408,6 +436,19 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn single_texture_requires_all_slots_back_before_reuse() {
+        for capacity in [1, 2, 8] {
+            assert!(check_slots(capacity, capacity, 0).is_ok());
+            assert!(check_slots(capacity, capacity - 1, 1).is_ok());
+            assert!(check_slots(capacity, capacity - 1, 0).is_err());
+            assert!(check_slots(capacity, capacity, 1).is_err());
+        }
+        assert!(check_slots(0, 0, 0).is_err());
+        assert!(check_slots(2, 3, 0).is_err());
+        assert!(check_slots(2, 0, 1).is_err());
+    }
+
     #[test]
     fn submission_pairs_keep_selected_pts_and_distinct_wall_clock() {
         let start = Instant::now();
