@@ -172,3 +172,26 @@ fn phase_bounds_spacing_and_long_run_drift() {
     assert!(!gate.accept(300_000, 60));
     assert!(gate.accept(370_000, 60));
 }
+
+#[test]
+fn phase_handles_fractional_and_high_refresh_with_jitter() {
+    let jitter = [0, 1800, 400, 1500, 200]; // 100 ns 단위, 최대 0.18 ms
+    for (num, den) in [
+        (60_000_u64, 1001_u64),
+        (75, 1),
+        (90, 1),
+        (100, 1),
+        (120, 1),
+        (144, 1),
+        (165, 1),
+        (240, 1),
+    ] {
+        let pts: Vec<_> = (0..(num * 31).div_ceil(den))
+            .map(|i| i * SECOND * den / num + jitter[i as usize % jitter.len()])
+            .collect();
+        let out = replay(&format!("위상 {num}/{den} Hz"), Pacer::phase(), &pts);
+        // 측정 경계에서 조기 선택한 한 장은 다음 구간에 다시 제출되지 않는다.
+        assert!(out.len().abs_diff(1860.min(pts.len())) <= 1);
+        assert!(out.windows(2).all(|w| (w[1] - w[0]) * 120 >= SECOND));
+    }
+}
