@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','Refresh','Candidate','TuneQhd','TuneFhd')]
+    [ValidateSet('Quick','Matrix','LongFhd','LongQhd','File','Overhead','Probe','Refresh','Candidate','TuneQhd','TuneFhd','Verify')]
     [string]$Suite = 'Quick',
     [ValidateSet('Static','Pattern','Development','Motion')]
     [string]$Scene = 'Pattern',
@@ -27,14 +27,15 @@ $ErrorActionPreference = 'Stop'
 if ($Suite -ne 'Refresh' -and ($IncludeFhd -or $NoTrace)) {
     throw 'IncludeFhd, NoTrace는 Refresh 시험에서만 지원합니다.'
 }
+if ($Suite -eq 'Verify' -and $Phase) { throw 'Verify는 기본과 Phase를 모두 실행합니다.' }
 if ($Suite -ne 'Candidate') {
     foreach ($key in 'Size','Preset','InputFormat','Fps','Duration','DirectView','SaveVideo','DriverTiming') {
         if ($PSBoundParameters.ContainsKey($key)) { throw "$key 옵션은 Candidate에서만 지원합니다." }
     }
 }
 if ($SaveVideo -and $Duration -ne 31) { throw '파일 저장은 31초 비교 시험에서만 지원합니다.' }
-if ($Suite -notin 'Refresh','LongQhd','LongFhd','Candidate','TuneQhd','TuneFhd' -and ($ExpectedHz -or $Phase -or $PSBoundParameters.ContainsKey('Interval'))) {
-    throw 'ExpectedHz, Interval, Phase는 Refresh, Candidate, TuneQhd, TuneFhd, LongQhd, LongFhd 시험에서만 지원합니다.'
+if ($Suite -notin 'Refresh','LongQhd','LongFhd','Candidate','TuneQhd','TuneFhd','Verify' -and ($ExpectedHz -or $Phase -or $PSBoundParameters.ContainsKey('Interval'))) {
+    throw 'ExpectedHz, Interval, Phase는 Refresh, Candidate, Verify, TuneQhd, TuneFhd, LongQhd, LongFhd 시험에서만 지원합니다.'
 }
 function Assert-MoteRefreshRate([object[]]$Displays, [int]$Target) {
     $active = @($Displays | Where-Object { $_.CurrentHorizontalResolution -gt 0 })
@@ -66,7 +67,7 @@ if (!$PlanOnly) {
         $ExpectedHz | Set-Content (Join-Path $folder 'expected-hz.txt')
         Assert-MoteRefreshRate $displays $ExpectedHz
     }
-    if ($Suite -in 'Refresh','Candidate','TuneQhd','TuneFhd') {
+    if ($Suite -in 'Refresh','Candidate','TuneQhd','TuneFhd','Verify') {
         Write-Host '8초 안에 주 모니터의 Chrome 패턴으로 복귀하고 F11 전체 화면을 유지하세요.'
         Start-Sleep -Seconds 8
     }
@@ -87,11 +88,14 @@ function Save-Samples($Process, $Path) {
         if ($Process.HasExited) { break }
         $now = $timer.Elapsed.TotalSeconds
         $used = $Process.TotalProcessorTime.TotalSeconds
-        $filter = "Name LIKE 'pid_$($Process.Id)_%'"
+        # WQL의 밑줄은 단일 문자 와일드카드다. PID 뒤 구분자도 문자 그대로 비교한다.
+        $filter = "Name LIKE 'pid[_]$($Process.Id)[_]%'"
         $engines = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter $filter -ErrorAction SilentlyContinue
         $memory = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Filter $filter -ErrorAction SilentlyContinue
         $dedicated = if ($memory) { [math]::Round(($memory | Measure-Object DedicatedUsage -Sum).Sum / 1MB,2) }
         [pscustomobject]@{
+            ProcessId = $Process.Id
+            UnixMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             Seconds = [math]::Round($now,2)
             CpuOneCorePct = [math]::Round(100*($used-$cpu)/($now-$prev),2)
             WorkingSetMiB = [math]::Round($Process.WorkingSet64/1MB,2)
@@ -105,6 +109,18 @@ function Save-Samples($Process, $Path) {
         $prev = $now
         $cpu = $used
     }
+}
+
+function Save-DeviceMemory($Path, $Stage) {
+    # 전체 어댑터 합계는 종료 후 회복 여부를 위한 보조 지표다.
+    $adapters = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -ErrorAction SilentlyContinue)
+    $used = if ($adapters.Count) { [math]::Round(($adapters | Measure-Object DedicatedUsage -Sum).Sum / 1MB,2) }
+    [pscustomobject]@{
+        Stage = $Stage
+        UnixMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        AdapterCount = $adapters.Count
+        TotalDedicatedMiB = $used
+    } | Export-Csv -Path $Path -Append -NoTypeInformation -Encoding UTF8
 }
 
 function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [switch]$Plain, [switch]$Nvidia) {
@@ -123,6 +139,10 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
     Write-Host "$tag $binary $flags"
     if ($PlanOnly) { return }
     $prefix = Join-Path $folder $tag
+    if (!$NoCounters -and $Suite -in 'Verify','Candidate') {
+        try { Save-DeviceMemory "$prefix.device.csv" 'before' }
+        catch { Write-Warning '시작 전 장치 메모리 미측정' }
+    }
     $flags | Set-Content "$prefix.args.txt"
     [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() | Set-Content "$prefix.start-ms.txt"
     $p = Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $folder -NoNewWindow -PassThru -RedirectStandardOutput "$prefix.log" -RedirectStandardError "$prefix.err"
@@ -140,6 +160,13 @@ function Invoke-MoteCase([string]$Name, [string]$Options, [int]$Seconds=31, [swi
         $p.Dispose()
     }
     $code | Set-Content "$prefix.exit.txt"
+    if (!$NoCounters -and $Suite -in 'Verify','Candidate') {
+        try {
+            Save-DeviceMemory "$prefix.device.csv" 'exit'
+            Start-Sleep -Seconds 5
+            Save-DeviceMemory "$prefix.device.csv" 'after5s'
+        } catch { Write-Warning '종료 후 장치 메모리 미측정' }
+    }
     Get-Content -Encoding UTF8 "$prefix.log" | Where-Object { $_ -notlike 'WGC_TRACE,*' }
     if ($code -ne 0) {
         Get-Content -Encoding UTF8 "$prefix.err"
@@ -162,6 +189,20 @@ for ($trial=1; $trial -le $Repeat; $trial++) {
             Invoke-MoteCase 'q60-tolerant' "$qhd --fps 60 --tolerant"
             Invoke-MoteCase 'f60-default' "$fhd --fps 60"
             Invoke-MoteCase 'wgc-after' ''
+        }
+        'Verify' {
+            # 짝수 반복에서는 실행 순서를 뒤집어 첫 실행과 발열 영향을 대조한다.
+            $policies = if ($trial % 2) { 'default','phase' } else { 'phase','default' }
+            foreach ($resolution in 'Qhd','Fhd') {
+                $dimensions = if ($resolution -eq 'Qhd') { $qhd } else { $fhd }
+                foreach ($rate in 60,30) {
+                    foreach ($policy in $policies) {
+                        $opts = "$dimensions --fps $rate --input bgra --preset p3"
+                        if ($policy -eq 'phase') { $opts += ' --phase' }
+                        Invoke-MoteCase "$resolution-$rate-$policy" $opts
+                    }
+                }
+            }
         }
         'Candidate' {
             $dimensions = if ($Size -eq 'Qhd') { $qhd } else { $fhd }
@@ -209,6 +250,6 @@ for ($trial=1; $trial -le $Repeat; $trial++) {
         }
     }
 }
-if ($Suite -in 'Refresh','Candidate','TuneQhd','TuneFhd' -and !$PlanOnly) {
+if ($Suite -in 'Refresh','Candidate','TuneQhd','TuneFhd','Verify' -and !$PlanOnly) {
     Write-Host 'Chrome에서 S를 눌러 저장한 mote-refresh.csv를 이번 결과 폴더에 넣으세요.'
 }

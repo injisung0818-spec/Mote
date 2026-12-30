@@ -93,6 +93,19 @@ jobs:
               }
             }
           }
+          $pairs = @(& ./target/release/host-benchmark.ps1 -Suite Verify -ExpectedHz 144 -Interval 8 -Repeat 2 -NoCounters -PlanOnly 6>&1)
+          if ($pairs.Count -ne 16) { throw '기본 및 Phase 비교 누락' }
+          foreach ($i in 0,2,4,6,8,10,12,14) {
+            $baseline = if ($i -lt 8) { $i } else { $i+1 }
+            $candidate = if ($i -lt 8) { $i+1 } else { $i }
+            $rate = if ($i % 4) { 30 } else { 60 }
+            $size = if ($i % 8 -lt 4) { '2560x1440' } else { '1920x1080' }
+            $a = "$($pairs[$baseline])" -replace '^.*?mote-capture.exe ', ''
+            $b = "$($pairs[$candidate])" -replace '^.*?mote-capture.exe ', ''
+            if ($a -notmatch "^--primary 31 --warmup 5 --profile --min-update-ms 8 --encode --size $size .*--fps $rate --input bgra --preset p3$" -or $b -ne "$a --phase") {
+              throw "비교 조건이 일치하지 않습니다 $i"
+            }
+          }
           $probe = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Phase -Interval 8 -DriverTiming -NoCounters -PlanOnly 6>&1)
           if ($probe[0] -notmatch 'mote-driver-timing.exe --primary 31 .*--min-update-ms 8 .*--input bgra --preset p3 --phase$') { throw '드라이버 계측 오류' }
           $quality = @(& ./target/release/host-benchmark.ps1 -Suite Candidate -Size Fhd -Fps 30 -Preset p2 -InputFormat nv12 -SaveVideo -DirectView -PlanOnly 6>&1)
