@@ -39,6 +39,55 @@ impl Sample {
     }
 }
 
+// 두 실제 제출의 PTS 간격과 CPU 제출 간격을 함께 보존한다.
+// 직전 WGC 프레임은 제한기에 의해 제출되지 않았을 수 있다.
+#[derive(Clone, Copy)]
+struct Submission {
+    at: Instant,
+    pts: u64,
+    prepare: Duration,
+    wait: Duration,
+    index: u32,
+}
+
+#[derive(Default)]
+struct Extremes {
+    previous: Option<Submission>,
+    shortest: Option<(Submission, Submission)>,
+    longest: Option<(Submission, Submission)>,
+}
+
+impl Extremes {
+    fn record(&mut self, now: Submission) -> Option<Duration> {
+        let prev = self.previous.replace(now)?;
+        let gap = now.at - prev.at;
+        if self.shortest.is_none_or(|(a, b)| gap < b.at - a.at) {
+            self.shortest = Some((prev, now));
+        }
+        if self.longest.is_none_or(|(a, b)| gap > b.at - a.at) {
+            self.longest = Some((prev, now));
+        }
+        Some(gap)
+    }
+
+    fn report(&self) {
+        for (name, pair) in [("최단", self.shortest), ("최장", self.longest)] {
+            if let Some((a, b)) = pair {
+                println!(
+                    "{name} 제출 간격 {:?} | 번호 {}→{} | 선택 PTS 간격 {:.4} ms | 입력 준비 {:?}→{:?} | 직전 대기·Lock {:?}",
+                    b.at - a.at,
+                    a.index,
+                    b.index,
+                    (b.pts - a.pts) as f64 / 10_000.,
+                    a.prepare,
+                    b.prepare,
+                    a.wait
+                );
+            }
+        }
+    }
+}
+
 pub struct Pipeline {
     peak: Sample,
     slow_submit: Sample,
@@ -58,7 +107,7 @@ pub struct Pipeline {
     warm_bytes: u64,
     warm_idrs: u64,
     sent: u64,
-    last_submit: Option<Instant>,
+    extremes: Extremes,
     submit_intervals: Times,
     short_intervals: u64,
     locked: u64,
@@ -133,7 +182,7 @@ impl Pipeline {
             warm_bytes: 0,
             warm_idrs: 0,
             sent: 0,
-            last_submit: None,
+            extremes: Extremes::default(),
             submit_intervals: Times::default(),
             short_intervals: 0,
             locked: 0,
@@ -175,6 +224,11 @@ impl Pipeline {
         }
         if self.encoder.free_slots() == 0 {
             return Err("NVENC 입력 슬롯이 없습니다.".into());
+        }
+        // 진단 바이너리에서만 첫 측정 제출 직전까지의 준비 구간을 버린다.
+        #[cfg(feature = "driver-timing")]
+        if measured && self.sent == 0 {
+            rusty_nvenc::probe::reset();
         }
         let start = Instant::now();
         let texture = self.input.prepare(frame.texture, measured, detail)?;
@@ -221,8 +275,13 @@ impl Pipeline {
             self.submit.record(sent - submit);
             self.complete.record(acquired - start);
             if detail {
-                if let Some(last) = self.last_submit.replace(submit) {
-                    let interval = submit - last;
+                if let Some(interval) = self.extremes.record(Submission {
+                    at: submit,
+                    pts,
+                    prepare: submit - start,
+                    wait: acquired - sent,
+                    index,
+                }) {
                     self.submit_intervals.record(interval);
                     self.short_intervals +=
                         u64::from(interval.as_nanos() * u128::from(self.fps) * 2 < 1_000_000_000);
@@ -263,6 +322,18 @@ impl Pipeline {
         received: u64,
         lost_notifications: u64,
     ) -> Result<()> {
+        // 프로세스당 한 세션이다. EOS 제출 및 종료 작업은 합산하지 않는다.
+        #[cfg(feature = "driver-timing")]
+        if self.sent > 0 {
+            for (stage, count, nanos) in rusty_nvenc::probe::snapshot() {
+                if count != 0 {
+                    println!(
+                        "NVENC 드라이버 CPU {stage} | 호출 {count} | 호출당 평균 {:.6} ms",
+                        nanos as f64 / count as f64 / 1e6
+                    );
+                }
+            }
+        }
         self.encoder
             .finish()
             .map_err(|e| format!("NVENC 종료 실패: {e}"))?;
@@ -306,6 +377,7 @@ impl Pipeline {
         if self.profile {
             self.comparison.report();
             self.submit_intervals.print("실제 제출 시작 간격");
+            self.extremes.report();
             println!("목표 반 주기 미만 제출 간격 {}건", self.short_intervals);
             if frames > 0 {
                 self.peak.report("최대 전체 처리 표본");
@@ -330,5 +402,31 @@ impl Pipeline {
             return Err("측정 구간에 인코딩 출력이 없습니다.".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn submission_pairs_keep_selected_pts_and_distinct_wall_clock() {
+        let start = Instant::now();
+        let mut stats = Extremes::default();
+        for (i, ms) in [0, 35, 42, 59].into_iter().enumerate() {
+            stats.record(Submission {
+                at: start + Duration::from_millis(ms),
+                pts: i as u64 * 140_000,
+                prepare: Duration::ZERO,
+                wait: Duration::ZERO,
+                index: i as u32,
+            });
+        }
+        let (a, b) = stats.shortest.unwrap();
+        assert_eq!((a.index, b.index, b.pts - a.pts), (1, 2, 140_000));
+        let (a, b) = stats.longest.unwrap();
+        assert_eq!(
+            (a.index, b.index, b.at - a.at),
+            (0, 1, Duration::from_millis(35))
+        );
     }
 }

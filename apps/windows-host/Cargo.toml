@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+driver-timing = ["rusty_nvenc/stage-timing"]
+
 [target.'cfg(windows)'.dependencies]
 rusty_nvenc = "=0.7.1"
 windows = { version = "0.62.2", features = [
